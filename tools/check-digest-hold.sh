@@ -140,7 +140,10 @@ To lift it:
   2. cargo update, then tools/check.sh --live and cargo deny check.
   3. .github/dependabot.yml: remove the sha2 and ed25519-dalek entries
      from \`ignore\`.
-  4. Delete tools/check-digest-hold.sh and
+  4. deny.toml: remove RUSTSEC-2026-0620 from \`ignore\`. ed25519-dalek 3
+     takes curve25519-dalek 5, which has the fix from 5.1.0; check the
+     lock file has at least that.
+  5. Delete tools/check-digest-hold.sh and
      .github/workflows/digest-hold-watch.yml, and the rough edge in
      docs/V0_STATUS.md.
 
