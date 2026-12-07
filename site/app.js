@@ -203,7 +203,7 @@ async function verifyProvenance(seq = state.loadSeq) {
   const cfg = state.config;
 
   // The registry: the site record, the build ic-git installed in the poll
-  // canister, and the build ic-git itself runs. ic-git namespaces its records;
+  // canister, and the builds ic-git's two canisters run. ic-git namespaces its records;
   // the bare repo name would be the deploy-artifact record, whose hash is of
   // contract bytecode and would never match a page. The contract read is the
   // one config.js pins for the pin's chain, never the pin's own address; the
@@ -215,10 +215,11 @@ async function verifyProvenance(seq = state.loadSeq) {
       return prov.registryRecord(registry.rpc, registry.address, key);
     });
 
-  // The canisters, on the IC's word: the one serving this page, the one that
-  // counts the ballots, and ic-git's governor. All three, because the first
-  // two have different controllers and different powers, and the third is
-  // what makes the first one's controller mean anything. On a local replica
+  // The canisters, on the IC's word: the one serving this page (ic-git's git
+  // canister), the one that counts the ballots, ic-git itself, which controls
+  // the second, and the governor of each of ic-git's two. All of them,
+  // because the first two have different controllers and different powers,
+  // and the rest are what make those controllers mean anything. On a local replica
   // the certificates are signed by the replica's own key, which is read from
   // it; that proves nothing about the replica, as config.js says of every
   // local override, but it runs the same verification path end to end. Off
@@ -230,14 +231,17 @@ async function verifyProvenance(seq = state.loadSeq) {
   }
   const canister = (id) => attempt(() => prov.canisterState(cfg.host, id, reads));
 
-  const [served, registryRecord, appRecord, canisterRecord, site, poll, governor] = await Promise.all([
+  const [served, registryRecord, appRecord, canisterRecord, gitRecord, site, icGit, poll, governor, siteGovernor] = await Promise.all([
     attempt(() => prov.servedBundle(new URL("./index.html", pageURL()).href)),
     pin ? record(`${pin.repo}#site`) : null,
     pin ? record(`${pin.repo}#app`) : null,
     pin ? record("ic-git#canister") : null,
+    pin ? record("ic-git#git") : null,
     pin ? canister(cfg.siteCanisterId) : null,
+    pin ? canister(cfg.icGitCanisterId) : null,
     pin ? canister(cfg.pollCanisterId) : null,
     pin ? canister(cfg.governor.id) : null,
+    pin ? canister(cfg.siteGovernor.id) : null,
   ]);
 
   const verdict = computeVerdict({
@@ -246,10 +250,19 @@ async function verifyProvenance(seq = state.loadSeq) {
     registryRecord,
     appRecord,
     canisterRecord,
+    gitRecord,
     site,
+    icGit,
     poll,
     governor,
-    anchors: { icGit: cfg.siteCanisterId, registries: cfg.registries, governor: cfg.governor },
+    siteGovernor,
+    anchors: {
+      icGit: cfg.icGitCanisterId,
+      site: cfg.siteCanisterId,
+      registries: cfg.registries,
+      governor: cfg.governor,
+      siteGovernor: cfg.siteGovernor,
+    },
     lastSeenModuleHash: localStorage.getItem(LAST_MODULE_HASH_KEY),
   });
 

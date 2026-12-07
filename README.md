@@ -9,8 +9,9 @@ voter-facing bundle with its provenance gate exist and are tested end to end
 against a local replica. The page can reach GREEN: it reads each canister's
 module hash and controllers out of a state certificate that ic-git's vendored
 core verifies against the pinned NNS root key, and judges them by who may
-change the code -- the poll canister governed by ic-git, ic-git by its
-governor -- and by the builds ic-git recorded on chain. See
+change the code -- the poll canister governed by ic-git, ic-git and the git
+canister that serves the page each by its own governor -- and by the builds
+ic-git recorded on chain. See
 [docs/V0_STATUS.md](docs/V0_STATUS.md) for exactly what is built, what is
 still structural only, and what each gap does instead.
 

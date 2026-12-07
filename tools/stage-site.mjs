@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Render site/ for one deployment: the tree ic-git serves at /site/<repo>/.
 //
-//   node tools/stage-site.mjs --src site --out dist/site --poll-canister ID [--git-canister ID]
+//   node tools/stage-site.mjs --src site --out dist/site --poll-canister ID
+//                             [--git-canister ID] [--ic-git ID]
 //
 // Three things distinguish the served bundle from the source tree, and all
 // are done here rather than by hand so that they cannot be done halfway:
@@ -9,7 +10,9 @@
 // 1. config.js names the poll canister. It is `null` in the source on
 //    purpose (config.js explains why the trust anchors live in the bundle),
 //    and the id only exists once ic-git has created the app canister, so
-//    it is injected at staging time.
+//    it is injected at staging time. --git-canister and --ic-git replace
+//    the git canister that serves the page and ic-git itself, for a
+//    deployment on other canisters than mainnet's (a local replica).
 //
 // 2. The page's JavaScript is one file. In the source tree app.js imports
 //    config.js and lib/*.js as ES modules. A browser applies a <script>
@@ -54,7 +57,7 @@ function fail(msg) {
   process.exit(1);
 }
 
-const args = { src: "site", out: "dist/site", poll: "", git: "" };
+const args = { src: "site", out: "dist/site", poll: "", git: "", icGit: "" };
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i++) {
   const next = () => argv[++i] ?? fail(`${argv[i - 1]} needs a value`);
@@ -63,6 +66,7 @@ for (let i = 0; i < argv.length; i++) {
     case "--out": args.out = next(); break;
     case "--poll-canister": args.poll = next(); break;
     case "--git-canister": args.git = next(); break;
+    case "--ic-git": args.icGit = next(); break;
     default: fail(`unknown arg: ${argv[i]}`);
   }
 }
@@ -72,6 +76,7 @@ if (!args.poll) fail("--poll-canister is required");
 const principal = /^[a-z0-9]+(-[a-z0-9]+)+$/;
 if (!principal.test(args.poll)) fail(`not a principal: ${args.poll}`);
 if (args.git && !principal.test(args.git)) fail(`not a principal: ${args.git}`);
+if (args.icGit && !principal.test(args.icGit)) fail(`not a principal: ${args.icGit}`);
 
 rmSync(args.out, { recursive: true, force: true });
 cpSync(args.src, args.out, { recursive: true });
@@ -88,6 +93,7 @@ const setField = (name, pattern, value) => {
 };
 setField("pollCanisterId: null", /^(\s*pollCanisterId:\s*)null,/m, args.poll);
 if (args.git) setField("siteCanisterId", /^(\s*siteCanisterId:\s*)"[^"]*",/m, args.git);
+if (args.icGit) setField("icGitCanisterId", /^(\s*icGitCanisterId:\s*)"[^"]*",/m, args.icGit);
 writeFileSync(cfgPath, cfg);
 
 // --- 2. link the module graph into one app.js ---------------------------------
@@ -315,4 +321,4 @@ if (/&/.test(served.match(/<(link|script)\b[^>]*>/g)?.join("") ?? "")) {
 }
 if (problems.length) fail("the staged page would be refused by ic-git:\n  " + problems.join("\n  "));
 
-console.log(`staged ${args.out}: pollCanisterId=${args.poll}${args.git ? ` siteCanisterId=${args.git}` : ""}, ${order.length} modules linked into ${ENTRY}, stylesheet inlined, ${pinned} subresource${pinned === 1 ? "" : "s"} pinned`);
+console.log(`staged ${args.out}: pollCanisterId=${args.poll}${args.git ? ` siteCanisterId=${args.git}` : ""}${args.icGit ? ` icGitCanisterId=${args.icGit}` : ""}, ${order.length} modules linked into ${ENTRY}, stylesheet inlined, ${pinned} subresource${pinned === 1 ? "" : "s"} pinned`);

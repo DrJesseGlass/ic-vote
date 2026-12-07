@@ -16,7 +16,7 @@ able to, and any change that adds a row is a design regression.
 |---|---|---|---|
 | T1 | The IC subnet (supermajority honest) | Executes the canister, certifies state, holds vetKD shares; sees every submission's arrival time and ordering (2.7) | No -- it is the platform |
 | T2 | The voter's browser and OS | Sees the plaintext choice before encryption | **No** -- hard floor of remote voting |
-| T3 | The approvers of the ic-vote repo on ic-git (K of N, not all colluding), and of ic-git's own code through its governor | Bridge from certified module hash to auditable source: nothing is installed in either governed canister that they did not vote through, and each install is recorded on chain | No, but it amortizes -- one approval covers every election run on that build |
+| T3 | The approvers of the ic-vote repo on ic-git (K of N, not all colluding), and of ic-git's own code through its governors (one for each of ic-git's two canisters) | Bridge from certified module hash to auditable source: nothing is installed in any governed canister that they did not vote through, and each install is recorded on chain | No, but it amortizes -- one approval covers every election run on that build |
 | T4 | The eligibility issuer (whoever defines the roll) | Decides who is a voter | No -- this is a political question, not a cryptographic one |
 | T5 | The HTTP gateway | For *non-verifying users*: delivers the bundle and can lie about it. For **everyone**: sees the source IP and timing of every request, including ballot submissions (2.7) | Integrity: yes, per-user, by running the verifier. Metadata: no |
 | T6 | The election administrator, for *availability* only | Can stop or delay an election | Partially (open bulletin board makes censorship evident) |
@@ -113,16 +113,38 @@ the state this project shipped in until a review caught it.
 *Limit:* the pin makes a *change* visible; it does not by itself establish
 that the pinned value was ever the right one. What does is section 4 of the
 verdict (T3): the poll canister's only controller must be ic-git and its hash
-the build ic-git recorded for an approved commit; the serving canister's only
-controller must be the pinned governor and its hash ic-git's recorded build.
+the build ic-git recorded for an approved commit; ic-git's only controller
+must be its pinned governor, and its hash the build recorded as
+`ic-git#canister`; the serving canister's only controller must be its own
+pinned governor, and its hash the build recorded as `ic-git#git`.
 A pin the administrator chose freely is a tripwire; the pin plus those checks
-is the claim. Which canister is ic-git in those checks, and which contract
+is the claim. Which canisters are ic-git's in those checks, and which contract
 on which chain is the registry, come from the bundle (`config.js`), not from
 the pin's `site_canister`, `registry_chain_id` and `registry_address`, and
 the pin must name them: a pin the administrator wrote could otherwise name
-another instance of ic-git's module, with approvers of their choosing, and
+another instance of ic-git's modules, with approvers of their choosing, and
 pass the checks against it, or name a registry of their own whose records
 agree with the pin by construction.
+
+*Since ic-git's split* (ic-git docs/CANISTER_SPLIT.md, 2026-11-16), ic-git is
+two canisters, each under a governor of its own: ic-git itself, the
+authority, which controls the poll canister and publishes the records, and
+its git canister, which serves the ballot page and controls nothing. The
+serving canister the pin names (`site_canister`, `module_sha256`) is the git
+canister. ic-git itself is read and judged by section 4, but **not pinned**:
+the poll canister has no method a controller may call that others may not,
+so what ic-git can do to an election it does by installing code in the poll
+canister, changing its controllers, or publishing records, and the first
+two show in the poll canister's pinned module and certified controllers,
+the third against the pin. A voted upgrade of ic-git during the window is
+therefore not by itself a spoiling event, as it was while one canister did
+both jobs. What that leaves to T3 alone: a controller's IC-level powers that
+move neither the module nor the controllers -- stopping the poll canister
+(availability, as T6), or restoring an older snapshot of it, which rolls
+back its state under the same module. The second would show to a voter
+whose receipt names a ballot the log no longer holds, not to the verdict.
+Pinning ic-git's module too would close it; that is a new field in the pin,
+so a poll canister upgrade.
 
 ### 2.6 Eligibility fraud / Sybil
 
@@ -239,17 +261,21 @@ than shipping nothing.
 Mirroring ic-git's GREEN/YELLOW/RED doctrine, computed before any change-
 detection clamp is applied:
 
-- **GREEN** -- served bundle matches the recorded commit; both canisters'
-  certified module hashes match the election's pins; the poll canister is
-  governed by ic-git and runs the build ic-git recorded; ic-git is governed
-  by the pinned governor and runs the build it recorded.
+- **GREEN** -- served bundle matches the recorded commit; the serving and
+  poll canisters' certified module hashes match the election's pins; the
+  poll canister is governed by ic-git and runs the build ic-git recorded;
+  ic-git and its git canister, which serves the page, are each governed by
+  their own pinned governor and run the build each recorded.
 - **YELLOW** -- something could not be checked: a certificate the core
   refused or could not fetch, a stale certificate, a registry record missing
-  or unreadable, ic-git running a voted module its record does not name yet;
-  or the serving canister's hash changed since this browser last looked.
-- **RED** -- bundle mismatch; a canister's hash off its pin; a poll canister
-  anyone but ic-git can change, or running a build no record approves; a
-  serving canister not under the pinned governor; a governor that is not the
+  or unreadable, either of ic-git's canisters running a voted module its
+  record does not name yet; or the serving canister's hash changed since
+  this browser last looked.
+- **RED** -- bundle mismatch; a canister's hash off its pin; a pin naming a
+  serving canister other than the git canister (an election pinned before
+  ic-git's split names ic-git); a poll canister anyone but ic-git can
+  change, or running a build no record approves; either of ic-git's
+  canisters not under its own pinned governor; a governor that is not the
   recorded one.
 
 A RED verdict during an open voting window is an incident, not a warning

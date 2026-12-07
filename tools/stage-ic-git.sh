@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Stage ic-vote as the repo that gets pushed to ic-git.
 #
-#   tools/stage-ic-git.sh --poll-canister ID [--git-canister ID] [--out DIR]
+#   tools/stage-ic-git.sh --poll-canister ID [--git-canister ID] [--ic-git ID]
+#                         [--out DIR]
 #
 # ic-vote is deployed by pushing to ic-git, not by hand (README, "Why this is
 # a separate repo"), and its two canisters ride two different ic-git
@@ -28,17 +29,19 @@ cd "$(dirname "$0")/.."
 out=dist
 poll=""
 git_id=""
+ic_git=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --poll-canister) poll=$2; shift 2 ;;
     --git-canister)  git_id=$2; shift 2 ;;
+    --ic-git)        ic_git=$2; shift 2 ;;
     --out)           out=$2; shift 2 ;;
-    -h|--help)       sed -n '2,22p' "$0"; exit 0 ;;
+    -h|--help)       awk 'NR > 1 && !/^#/ { exit } NR > 1' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
 if [ -z "$poll" ]; then
-  echo "usage: tools/stage-ic-git.sh --poll-canister ID [--git-canister ID] [--out DIR]" >&2
+  echo "usage: tools/stage-ic-git.sh --poll-canister ID [--git-canister ID] [--ic-git ID] [--out DIR]" >&2
   exit 2
 fi
 
@@ -58,6 +61,7 @@ cp -R canisters/poll/src "$out/canisters/poll/src"
 
 site_args=(--src site --out "$out/site" --poll-canister "$poll")
 [ -n "$git_id" ] && site_args+=(--git-canister "$git_id")
+[ -n "$ic_git" ] && site_args+=(--ic-git "$ic_git")
 node tools/stage-site.mjs "${site_args[@]}"
 
 wasm_sha=$(shasum -a 256 "$out/app.wasm" | cut -d' ' -f1)
