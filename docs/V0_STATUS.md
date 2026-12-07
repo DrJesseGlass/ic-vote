@@ -19,9 +19,11 @@ The dependency landed (ic-git v0.3.4, docs/CERTIFIED.md). This is how the
 seam was closed, stated so the bet can be judged:
 
 - The reader is **ic-git's, vendored whole**: `site/lib/ic-git-core.js` is
-  ic-git's `core/verifier.js` and its BLS verifier, byte for byte, with the
-  ic-git commit and each block's sha256 in its header
-  (`tools/sync-ic-git-core.mjs`; `--verify` checks the copy against its
+  ic-git's `core/verifier.js` and its BLS verifier, byte for byte, as a
+  version ic-git lists in `core/RELEASES`, with the version, the ic-git
+  commit and each block's sha256 in its header
+  (`tools/sync-ic-git-core.mjs`, which copies only a listed version whose
+  files hash to what the list says; `--verify` checks the copy against its
   header without a checkout). A copy and not an import because the page is
   one pinned file; the linker in `tools/stage-site.mjs` takes it in like any
   other module.
