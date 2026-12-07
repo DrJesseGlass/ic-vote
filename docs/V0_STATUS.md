@@ -69,8 +69,8 @@ build, ic-git under its governor and running the `ic-git#canister` build.
 | Hand-written IC agent (CBOR, candid, Ed25519) | `site/lib/` | live-replica tests |
 | Browser-side board recomputation (3rd implementation) | `site/lib/election-hash.js` | agrees with canister + CLI on live data |
 | GREEN/YELLOW/RED verdict rules | `site/lib/verifier.js` | rule tests over every section |
-| Certified module hash and controllers of the serving canister, the poll canister and the governor (ic-git's core, vendored) | `site/lib/ic-git-core.js`, `provenance.js::canisterState` | live test: verified against the replica's root key, refused under the pinned mainnet key |
-| Governance judgment: poll canister governed by ic-git and running its `<repo>#app` record; ic-git under the pinned governor and running its `ic-git#canister` record | `site/lib/verifier.js`, section 4 | rule tests; GREEN against mainnet on 2026-10-22 |
+| Certified module hash and controllers of the serving canister (ic-git's git canister), the poll canister, ic-git, and each of ic-git's two governors (ic-git's core, vendored) | `site/lib/ic-git-core.js`, `provenance.js::canisterState` | live test: verified against the replica's root key, refused under the pinned mainnet key |
+| Governance judgment: poll canister governed by ic-git and running its `<repo>#app` record; ic-git under its pinned governor and running its `ic-git#canister` record; the git canister under its own pinned governor and running its `ic-git#git` record | `site/lib/verifier.js`, section 4 | rule tests; GREEN against mainnet on 2026-10-22, before ic-git's split; the two-canister rules by tests only until the next deploy |
 | Ballot gate driven by the verdict | `site/app.js` | RED blocks; YELLOW requires acknowledgement |
 
 Run it all: `tools/check.sh --live`.
@@ -157,11 +157,16 @@ governor. Two consequences follow, and neither is hidden by the pin:
   itself a vote), and ic-git records each install on chain as `ic-vote#app`.
   The page checks all of that from the certificate and the record
   (`verifier.js`, section 4).
-- `Pin.module_sha256` is ic-git's module hash, so an ic-git upgrade during
-  an open window is a spoiling event by construction: a certified read that
-  differs is RED. That was already so; what is new is that the party who
-  upgrades ic-git is also the party who deploys the poll canister, so ic-git
-  releases have to be scheduled around election windows.
+- `Pin.module_sha256` is the serving canister's module hash. Until ic-git's
+  split that was ic-git's, so an ic-git upgrade during an open window was a
+  spoiling event by construction. Since the split (2026-11-16) the page is
+  served by ic-git's git canister, and the pin names that: a release of the
+  git canister during a window spoils it, and git canister releases have to
+  be scheduled around election windows. ic-git itself, the poll canister's
+  controller, is judged by its governor and its record but not pinned, so a
+  voted upgrade of it mid-window is not by itself RED. THREAT_MODEL.md 2.5
+  says what that leaves to its approvers and what pinning it too would
+  take.
 
 The election's pin now names a module hash for each: `Pin.module_sha256` for
 the site canister and `Pin.poll_module_sha256` for the poll canister, both
@@ -184,7 +189,8 @@ What the pin does and does not establish, stated exactly:
   value the administrator declares. What proves it was the right one is
   section 4 of the verdict: the poll canister's hash must be the build ic-git
   recorded for an approved commit, and the serving canister's must be the
-  build ic-git recorded under its governor.
+  build recorded as `ic-git#git` under its governor; ic-git, which controls
+  the poll canister, must be under its own governor.
 
 Three consequences worth stating plainly:
 

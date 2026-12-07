@@ -135,7 +135,7 @@ call "$ADMIN" pin_release \
       repo = \"ic-vote\";
       commit = \"$ZERO40\";
       bundle_sha256 = \"$ZERO64\";
-      site_canister = \"umobs-yiaaa-aaaab-agyrq-cai\";
+      site_canister = \"34koz-jyaaa-aaaab-ahejq-cai\";
       module_sha256 = \"$ZERO64\";
       poll_module_sha256 = \"$ZERO64\";
       registry_chain_id = 11155111:nat64;

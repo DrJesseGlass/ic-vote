@@ -5,7 +5,15 @@
 # public /api routes to see it land.
 #
 #   tools/push-ic-git.sh --repo NAME [--signing-key PATH] [--git-canister ID]
-#                        [--network ic|local] [--port N]
+#                        [--ic-git ID] [--network ic|local] [--port N]
+#
+# ic-git is two canisters since its split (ic-git docs/CANISTER_SPLIT.md):
+# ic-git itself answers /api (the repo, its deploys, its votes), and its git
+# canister takes pushes and serves /site/. ic-git redirects the old git and
+# site URLs to the git canister, but a push through the redirect arrives
+# without its token, so each request here goes to the canister that
+# answers it. On mainnet both default to ic-git's (--ic-git umobs,
+# --git-canister 34koz); on a local replica both must be given.
 #
 # Before running, in the console, signed in as the wallet that owns NAME:
 # create the repo, create its app canister, set "deploy on push" to
@@ -45,30 +53,32 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-repo=""; git_id=""; network=ic; port=4943; out=dist
+repo=""; git_id=""; ic_git=""; network=ic; port=4943; out=dist
 key="$HOME/.ssh/id_ed25519.pub"
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo)         repo=$2; shift 2 ;;
     --signing-key)  key=$2; shift 2 ;;
     --git-canister) git_id=$2; shift 2 ;;
+    --ic-git)       ic_git=$2; shift 2 ;;
     --network)      network=$2; shift 2 ;;
     --port)         port=$2; shift 2 ;;
     -h|--help)      awk 'NR > 1 && !/^#/ { exit } NR > 1' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
-[ -n "$repo" ] || { echo "usage: tools/push-ic-git.sh --repo NAME [--signing-key PATH] [--git-canister ID] [--network ic|local] [--port N]" >&2; exit 2; }
+[ -n "$repo" ] || { echo "usage: tools/push-ic-git.sh --repo NAME [--signing-key PATH] [--git-canister ID] [--ic-git ID] [--network ic|local] [--port N]" >&2; exit 2; }
 case "$network" in
-  ic)    git_id=${git_id:-umobs-yiaaa-aaaab-agyrq-cai}; scheme=https; host="$git_id.raw.icp0.io" ;;
-  local) [ -n "$git_id" ] || { echo "--git-canister is required with --network local" >&2; exit 2; }
-         scheme=http; host="$git_id.raw.localhost:$port" ;;
+  ic)    git_id=${git_id:-34koz-jyaaa-aaaab-ahejq-cai}; ic_git=${ic_git:-umobs-yiaaa-aaaab-agyrq-cai}
+         origin="https://$git_id.raw.icp0.io"; api_origin="https://$ic_git.raw.icp0.io" ;;
+  local) [ -n "$git_id" ] && [ -n "$ic_git" ] || { echo "--git-canister and --ic-git are required with --network local" >&2; exit 2; }
+         origin="http://$git_id.raw.localhost:$port"; api_origin="http://$ic_git.raw.localhost:$port" ;;
   *) echo "--network must be ic or local" >&2; exit 2 ;;
 esac
-origin="$scheme://$host"
 
 say() { printf '\n== %s\n' "$*"; }
-api() { curl -sS -f -A ic-vote-push "$origin/api/$1"; }
+# /api is ic-git's; git and /site/ are the git canister's ($origin).
+api() { curl -sS -f -A ic-vote-push "$api_origin/api/$1"; }
 # A push token is lowercase hex; anything else is refused before it is sent.
 check_token() {
   [ -n "$1" ] || { echo "no token given" >&2; exit 1; }
@@ -84,7 +94,7 @@ jget() {
     process.stdout.write(v == null ? "" : String(v));' "$1"
 }
 
-say "repo '$repo' on $git_id ($network)"
+say "repo '$repo' on ic-git $ic_git, git canister $git_id ($network)"
 if ! info=$(api "$repo/info" 2>/dev/null); then
   echo "no such repo on ic-git: $repo. Create it in the console first." >&2; exit 1
 fi
@@ -120,7 +130,7 @@ echo "                  the push token must be bound to this key"
 [ -z "${IC_GIT_TOKEN:-}" ] || check_token "$IC_GIT_TOKEN"
 
 say "stage"
-tools/stage-ic-git.sh --poll-canister "$app" --git-canister "$git_id" --out "$out" >/dev/null
+tools/stage-ic-git.sh --poll-canister "$app" --git-canister "$git_id" --ic-git "$ic_git" --out "$out" >/dev/null
 wasm_sha=$(shasum -a 256 "$out/app.wasm" | cut -d' ' -f1)
 src=$(cat "$out/SOURCE_COMMIT")
 echo "source          : ic-vote $src"

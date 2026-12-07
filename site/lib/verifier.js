@@ -29,10 +29,12 @@ const RANK = { [GREEN]: 0, [YELLOW]: 1, [RED]: 2 };
 const worse = (a, b) => (RANK[b] > RANK[a] ? b : a);
 
 const short = (h) => (h ? `${String(h).slice(0, 16)}...` : "none");
-const who = (controllers, icGit) =>
+// Controllers as a voter can read them: ic-git's two canisters by name, any
+// other principal by its first group.
+const who = (controllers, names) =>
   controllers.length === 0
     ? "nobody"
-    : controllers.map((c) => (c === icGit ? "ic-git" : `${c.slice(0, 5)}...`)).join(", ");
+    : controllers.map((c) => names[c] ?? `${c.slice(0, 5)}...`).join(", ");
 
 /// One canister's certified state, as ic-git's core reports it:
 /// `{ certified, moduleHash, controllers, stale, time, checks }`, or
@@ -108,18 +110,22 @@ class Checks {
 ///   pin               the election's Pin record (from get_manifest)
 ///   served            { sha256, commitHeader, repoHeader } or { error }
 ///   registryRecord    `<repo>#site`: { commit, bundleHash, updatedAt } | null | { error }
-///   site              certified state of the serving canister, ic-git
-///                     (anchors.icGit), as provenance.canisterState reports it:
-///                     { certified, moduleHash, controllers, stale, checks }
-///                     or { error }
+///   site              certified state of the serving canister, ic-git's git
+///                     canister (anchors.site), as provenance.canisterState
+///                     reports it: { certified, moduleHash, controllers,
+///                     stale, checks } or { error }
+///   icGit             the same for ic-git itself, the authority (anchors.icGit)
 ///   poll              the same for the poll canister
-///   governor          the same for anchors.governor.id
+///   governor          the same for anchors.governor.id, ic-git's governor
+///   siteGovernor      the same for anchors.siteGovernor.id, the git canister's
 ///   appRecord         `<repo>#app`: the build ic-git installed in the poll
 ///                     canister, { commit, bundleHash, updatedAt } | null | { error }
 ///   canisterRecord    `ic-git#canister`: the build ic-git itself runs, same shape
-///   anchors           { icGit, registries, governor: { id, module } }, from
-///                     config.js: the canister that served this bundle, the
-///                     registry contract per chain id, and ic-git's governor
+///   gitRecord         `ic-git#git`: the build the git canister runs, same shape
+///   anchors           { icGit, site, registries, governor, siteGovernor }, from
+///                     config.js: ic-git, the git canister that served this
+///                     bundle, the registry contract per chain id, and each
+///                     canister's governor as { id, module }
 ///   lastSeenModuleHash  previously cached hash for the site canister, or null
 export function computeVerdict(input) {
   const c = new Checks();
@@ -128,10 +134,13 @@ export function computeVerdict(input) {
     served,
     registryRecord,
     site: siteState,
+    icGit: icGitState,
     poll: pollState,
     governor: governorState,
+    siteGovernor: siteGovernorState,
     appRecord,
     canisterRecord,
+    gitRecord,
     anchors,
     lastSeenModuleHash = null,
   } = input;
@@ -145,20 +154,24 @@ export function computeVerdict(input) {
   c.add("pin", "Election pins a release", OK, `${pin.repo} @ ${pin.commit.slice(0, 12)}`);
 
   // The pin names a serving canister, but the pin is the election's word and
-  // the administrator writes it. Which canister served this page is known
-  // from the bundle (config.js), and section 4 treats that canister as
-  // ic-git. Taking ic-git from the pin instead would let a pin name any
-  // canister running ic-git's module -- an instance with approvers of the
-  // administrator's choosing, handed to the pinned governor as its only
+  // the administrator writes it. Which canister served this page, and which
+  // is ic-git, are known from the bundle (config.js), and section 4 judges
+  // those. Taking them from the pin instead would let a pin name any
+  // canister running ic-git's modules -- an instance with approvers of the
+  // administrator's choosing, handed to a pinned governor as its only
   // controller -- and the governance checks would pass against it while this
-  // page was served by the real one.
+  // page was served by the real one. Since ic-git's split the page is served
+  // by its git canister, not by ic-git itself, and the pin must name that;
+  // an election pinned before the split names ic-git, and is refused here.
   const icGit = anchors?.icGit ?? null;
-  if (!icGit) {
+  const siteId = anchors?.site ?? null;
+  const names = { ...(icGit ? { [icGit]: "ic-git" } : {}), ...(siteId ? { [siteId]: "the git canister" } : {}) };
+  if (!siteId) {
     c.add("site-id", "Election names the serving canister", BAD, "no serving canister in config.js");
-  } else if (pin.site_canister === icGit) {
-    c.add("site-id", "Election names the serving canister", OK, icGit);
+  } else if (pin.site_canister === siteId) {
+    c.add("site-id", "Election names the serving canister", OK, siteId);
   } else {
-    c.add("site-id", "Election names the serving canister", BAD, `the election names ${pin.site_canister}; this page was served by ${icGit}`);
+    c.add("site-id", "Election names the serving canister", BAD, `the election names ${pin.site_canister}; this page was served by ${siteId}`);
   }
 
   if (!served || served.error) {
@@ -229,7 +242,7 @@ export function computeVerdict(input) {
     }
   }
 
-  // --- 3. the two canisters -----------------------------------------------
+  // --- 3. the canisters the election freezes ------------------------------
   //
   // There are two, with different controllers and different powers, and they
   // must both be checked. The SITE canister serves the ballot page: its
@@ -237,18 +250,25 @@ export function computeVerdict(input) {
   // roll, the log and the tally: its controller can change what the ballots
   // mean. An earlier version of this file checked only the first, which left
   // "upgrade the canister that counts" entirely unobserved.
+  //
+  // ic-git itself is read here too, but not pinned: what it can do to an
+  // election it does through the poll canister (installs, controllers),
+  // whose module and controllers are read below, and through the records,
+  // which must agree with the pin. Section 4 judges how it is governed;
+  // THREAT_MODEL.md 2.5 says what that leaves to its approvers.
 
   const site = certifiedState(c, "site", "Serving canister", siteState);
   checkPin(c, "site", "Serving canister", site, pin.module_sha256);
   const poll = certifiedState(c, "poll", "Poll canister", pollState);
   checkPin(c, "poll", "Poll canister", poll, pin.poll_module_sha256);
+  const icGitRead = certifiedState(c, "icgit", "ic-git", icGitState);
 
   // --- 4. who can change the code, and whether a vote did -----------------
   //
   // The pin makes a mid-window change visible. This is what establishes that
   // the pinned value was ever the right one: not reviewers attesting a hash
   // after the fact, but the controller structure itself, read from the same
-  // certificates, plus the record ic-git published when it deployed.
+  // certificates, plus the records ic-git published when it deployed.
   //
   //   The poll canister is governed when ic-git is its only controller: its
   //   code then changes only when the repo's approvers vote a commit through
@@ -261,15 +281,22 @@ export function computeVerdict(input) {
   //   through (ic-git docs/GOVERNOR.md). It records what it runs as
   //   `ic-git#canister`.
   //
-  // The governor pin is the trust anchor, where the verifier set used to be:
-  // a successor governor is a Handover vote in ic-git and a new pin here,
+  //   The git canister, which serves this page, is governed the same way by
+  //   a second instance of the governor module, pinned in config.js beside
+  //   the first, and records what it runs as `ic-git#git`. The two are not
+  //   interchangeable: each canister must be held by its own.
+  //
+  // The governor pins are the trust anchor, where the verifier set used to
+  // be: a successor governor is a Handover vote in ic-git and a new pin here,
   // which changes this bundle's hash. The rule is ic-git's own (its core,
   // `judge`): what ic-git blocks is BAD here, what it allows with a warning
-  // is UNKNOWN, and what it approves is OK. `icGit` is the bundle's serving
-  // canister (section 1), not the pin's.
+  // is UNKNOWN, and what it approves is OK. Which canister is ic-git, and
+  // which served this page, come from the bundle (section 1), not the pin.
 
-  const pollGoverned = poll && poll.controllers.length === 1 && poll.controllers[0] === icGit;
-  if (!poll) {
+  const pollGoverned = poll && icGit && poll.controllers.length === 1 && poll.controllers[0] === icGit;
+  if (!icGit) {
+    c.add("poll-governed", "Poll canister is governed by ic-git", BAD, "no ic-git canister in config.js");
+  } else if (!poll) {
     c.add("poll-governed", "Poll canister is governed by ic-git", UNKNOWN, "no certified controllers");
   } else if (pollGoverned) {
     c.add("poll-governed", "Poll canister is governed by ic-git", OK, "ic-git is its only controller; its code changes only by an approved commit's deploy");
@@ -278,7 +305,7 @@ export function computeVerdict(input) {
       "poll-governed",
       "Poll canister is governed by ic-git",
       BAD,
-      `controlled by ${who(poll.controllers, icGit)}, who can change the code that counts without a vote`
+      `controlled by ${who(poll.controllers, names)}, who can change the code that counts without a vote`
     );
   }
   if (pollGoverned) {
@@ -298,58 +325,72 @@ export function computeVerdict(input) {
     }
   }
 
-  const gov = anchors?.governor;
-  const siteGoverned = site && gov && site.controllers.length === 1 && site.controllers[0] === gov.id;
-  if (!gov) {
-    c.add("site-governed", "Serving canister is governed", BAD, "no governor pinned in config.js");
-  } else if (!site) {
-    c.add("site-governed", "Serving canister is governed", UNKNOWN, "no certified controllers");
-  } else if (siteGoverned) {
-    c.add("site-governed", "Serving canister is governed", OK, `its only controller is the pinned governor ${gov.id.slice(0, 5)}...`);
-  } else {
-    c.add(
-      "site-governed",
-      "Serving canister is governed",
-      BAD,
-      `controlled by ${who(site.controllers, icGit)}, not the governor pinned in config.js`
-    );
-  }
-  if (gov) {
-    const name = "The governor is the recorded one";
-    const g = certifiedStateQuiet(governorState);
-    if (!g) {
-      c.add("governor", name, UNKNOWN, governorState?.error ?? "its state could not be certified");
-    } else if (g.controllers.length) {
-      c.add("governor", name, BAD, `the governor is itself controlled by ${who(g.controllers, icGit)}`);
-    } else if (g.moduleHash !== gov.module) {
-      c.add("governor", name, BAD, `the governor runs module ${short(g.moduleHash)}, not the pinned ${short(gov.module)}`);
-    } else {
-      c.add("governor", name, OK, "no controllers; runs the pinned module, so its rules cannot change");
-    }
-  }
-  if (siteGoverned) {
-    // Under the governor every module ic-git runs was installed by a vote,
-    // so the record is corroboration, not the claim: a record that lags an
-    // upgrade, or was never written, is a warning, as in ic-git's own rule.
-    const name = "Serving canister runs the build it recorded";
-    if (!canisterRecord) {
-      c.add("site-record", name, UNKNOWN, canisterRecord === null ? "the registry holds no ic-git#canister record" : "not read");
-    } else if (canisterRecord.error) {
-      c.add("site-record", name, UNKNOWN, canisterRecord.error);
-    } else if (site.moduleHash === canisterRecord.bundleHash) {
-      c.add("site-record", name, OK, `the recorded build of commit ${canisterRecord.commit.slice(0, 12)}`);
-    } else {
-      c.add("site-record", name, UNKNOWN, `runs ${short(site.moduleHash)} where the record names ${short(canisterRecord.bundleHash)}: an upgrade the record does not name yet`);
-    }
-  }
+  checkGoverned(c, names, {
+    id: "icgit", label: "ic-git", has: icGit, st: icGitRead,
+    gov: anchors?.governor, govState: governorState, record: canisterRecord, key: "ic-git#canister",
+  });
+  checkGoverned(c, names, {
+    id: "site", label: "Serving canister", has: siteId, st: site,
+    gov: anchors?.siteGovernor, govState: siteGovernorState, record: gitRecord, key: "ic-git#git",
+  });
 
   return finish(c, { live: site?.moduleHash ?? null, lastSeenModuleHash });
 }
 
-/// A certified state without the check entry: for the governor, whose read
-/// is reported as part of one judgment rather than as a read of its own.
+/// A certified state without the check entry: for a governor, whose read is
+/// reported as part of one judgment rather than as a read of its own.
 function certifiedStateQuiet(st) {
   return st && !st.error && st.certified ? st : null;
+}
+
+/// One of ic-git's canisters under its governor `gov` (config.js): BAD unless
+/// the governor is its only controller and is the recorded one -- no
+/// controllers, the pinned module -- and, under it, a warning unless the
+/// canister runs the build its record `key` names. `st` is the canister's
+/// certified state (null if it was not read), `has` its id in config.js.
+function checkGoverned(c, names, { id, label, has, st, gov, govState, record, key }) {
+  const name = `${label} is governed`;
+  const governed = Boolean(has && st && gov && st.controllers.length === 1 && st.controllers[0] === gov.id);
+  if (!has) {
+    c.add(`${id}-governed`, name, BAD, "no canister id in config.js");
+  } else if (!gov) {
+    c.add(`${id}-governed`, name, BAD, "no governor pinned in config.js");
+  } else if (!st) {
+    c.add(`${id}-governed`, name, UNKNOWN, "no certified controllers");
+  } else if (governed) {
+    c.add(`${id}-governed`, name, OK, `its only controller is its pinned governor ${gov.id.slice(0, 5)}...`);
+  } else {
+    c.add(`${id}-governed`, name, BAD, `controlled by ${who(st.controllers, names)}, not the governor pinned for it in config.js`);
+  }
+  if (gov) {
+    const gname = `${label}'s governor is the recorded one`;
+    const g = certifiedStateQuiet(govState);
+    if (!g) {
+      c.add(`${id}-governor`, gname, UNKNOWN, govState?.error ?? "its state could not be certified");
+    } else if (g.controllers.length) {
+      c.add(`${id}-governor`, gname, BAD, `the governor is itself controlled by ${who(g.controllers, names)}`);
+    } else if (g.moduleHash !== gov.module) {
+      c.add(`${id}-governor`, gname, BAD, `the governor runs module ${short(g.moduleHash)}, not the pinned ${short(gov.module)}`);
+    } else {
+      c.add(`${id}-governor`, gname, OK, "no controllers; runs the pinned module, so its rules cannot change");
+    }
+  }
+  if (governed) {
+    // Under the governor every module the canister runs was installed by a
+    // vote, so the record is corroboration, not the claim: a record that
+    // lags an upgrade, or was never written, is a warning, as in ic-git's
+    // own rule.
+    const rname = `${label} runs the build it recorded`;
+    if (!record) {
+      c.add(`${id}-record`, rname, UNKNOWN, record === null ? `the registry holds no ${key} record` : "not read");
+    } else if (record.error) {
+      c.add(`${id}-record`, rname, UNKNOWN, record.error);
+    } else if (st.moduleHash === record.bundleHash) {
+      c.add(`${id}-record`, rname, OK, `the recorded build of commit ${record.commit.slice(0, 12)}`);
+    } else {
+      c.add(`${id}-record`, rname, UNKNOWN, `runs ${short(st.moduleHash)} where ${key} names ${short(record.bundleHash)}: an upgrade the record does not name yet`);
+    }
+  }
 }
 
 function finish(c, { live, lastSeenModuleHash }) {

@@ -292,13 +292,18 @@ function witness(leaves, index) {
 // --- the verdict ----------------------------------------------------------
 
 group("verdict rules", () => {
+  // ic-git's two canisters and their governors, as config.js names them:
+  // ic-git itself (the authority, the poll canister's controller) and the
+  // git canister that serves the page. The governors run one module.
   const IC_GIT = "umobs-yiaaa-aaaab-agyrq-cai";
-  const GOVERNOR = { id: "7kkwl-baaaa-aaaab-ag6rq-cai", module: "e".repeat(64) };
+  const SITE = "34koz-jyaaa-aaaab-ahejq-cai";
+  const GOVERNOR = { id: "egbya-oiaaa-aaaab-ahgaq-cai", module: "e".repeat(64) };
+  const SITE_GOVERNOR = { id: "eba6u-dqaaa-aaaab-ahgaa-cai", module: "e".repeat(64) };
   const pin = {
     repo: "ic-vote",
     commit: "a".repeat(40),
     bundle_sha256: "b".repeat(64),
-    site_canister: IC_GIT,
+    site_canister: SITE,
     module_sha256: "c".repeat(64),
     poll_module_sha256: "7".repeat(64),
     registry_chain_id: 11155111,
@@ -314,12 +319,21 @@ group("verdict rules", () => {
     pin,
     served: { sha256: "b".repeat(64), commitHeader: "a".repeat(40) },
     registryRecord: { commit: "a".repeat(40), bundleHash: "b".repeat(64), updatedAt: 1n },
-    site: certified("c".repeat(64), [GOVERNOR.id]),
+    site: certified("c".repeat(64), [SITE_GOVERNOR.id]),
+    icGit: certified("5".repeat(64), [GOVERNOR.id]),
     poll: certified("7".repeat(64), [IC_GIT]),
     governor: certified(GOVERNOR.module, []),
+    siteGovernor: certified(SITE_GOVERNOR.module, []),
     appRecord: { commit: "a".repeat(40), bundleHash: "7".repeat(64), updatedAt: 1n },
-    canisterRecord: { commit: "d".repeat(40), bundleHash: "c".repeat(64), updatedAt: 1n },
-    anchors: { icGit: IC_GIT, registries: { 11155111: { address: pin.registry_address, rpc: "" } }, governor: GOVERNOR },
+    canisterRecord: { commit: "d".repeat(40), bundleHash: "5".repeat(64), updatedAt: 1n },
+    gitRecord: { commit: "f".repeat(40), bundleHash: "c".repeat(64), updatedAt: 1n },
+    anchors: {
+      icGit: IC_GIT,
+      site: SITE,
+      registries: { 11155111: { address: pin.registry_address, rpc: "" } },
+      governor: GOVERNOR,
+      siteGovernor: SITE_GOVERNOR,
+    },
   };
   const detailOf = (verdict, id) => verdict.checks.find((k) => k.id === id)?.detail ?? "";
 
@@ -342,8 +356,8 @@ group("verdict rules", () => {
   check("live module hash != pinned -> RED",
     computeVerdict({
       ...healthy,
-      site: certified("9".repeat(64), [GOVERNOR.id]),
-      canisterRecord: { commit: "d".repeat(40), bundleHash: "9".repeat(64), updatedAt: 1n },
+      site: certified("9".repeat(64), [SITE_GOVERNOR.id]),
+      gitRecord: { commit: "f".repeat(40), bundleHash: "9".repeat(64), updatedAt: 1n },
     }).verdict, RED);
 
   // The gap the review found: the poll canister -- the one that counts the
@@ -372,9 +386,9 @@ group("verdict rules", () => {
   check("a refused poll-canister certificate cannot reach GREEN",
     computeVerdict({ ...healthy, poll: refused("C2", "the signing key is delegated by the NNS root key", "not signed by the NNS root key") }).verdict, YELLOW);
   check("a stale certificate cannot reach GREEN",
-    computeVerdict({ ...healthy, site: certified("c".repeat(64), [GOVERNOR.id], { stale: true }) }).verdict, YELLOW);
+    computeVerdict({ ...healthy, site: certified("c".repeat(64), [SITE_GOVERNOR.id], { stale: true }) }).verdict, YELLOW);
   check("a stale certificate still compares: a mismatch in it is RED",
-    computeVerdict({ ...healthy, site: certified("9".repeat(64), [GOVERNOR.id], { stale: true }) }).verdict, RED);
+    computeVerdict({ ...healthy, site: certified("9".repeat(64), [SITE_GOVERNOR.id], { stale: true }) }).verdict, RED);
 
   // The two pins must not be interchangeable: a site hash accepted in the poll
   // slot would let one canister vouch for the other.
@@ -387,11 +401,11 @@ group("verdict rules", () => {
 
   // --- governance: what vouches for the pinned values ---------------------
 
-  // Which canister is ic-git comes from the bundle, not the pin. A pin that
-  // names another canister is RED on its own; and the governance checks are
-  // made against the bundle's canister, so a poll controlled by the pin's
-  // impostor -- running ic-git's module, under the pinned governor -- is RED
-  // too, not GREEN.
+  // Which canisters are ic-git's comes from the bundle, not the pin. A pin
+  // that names another serving canister is RED on its own; and the
+  // governance checks are made against the bundle's canisters, so a poll
+  // controlled by the pin's impostor -- running ic-git's module, under a
+  // pinned governor -- is RED too, not GREEN.
   const OTHER = "aaaaa-aa";
   const impostor = computeVerdict({
     ...healthy,
@@ -400,11 +414,29 @@ group("verdict rules", () => {
   });
   check("a pin naming another serving canister -> RED", impostor.verdict, RED);
   check("the verdict names both canisters",
-    detailOf(impostor, "site-id").includes(OTHER) && detailOf(impostor, "site-id").includes(IC_GIT), true);
+    detailOf(impostor, "site-id").includes(OTHER) && detailOf(impostor, "site-id").includes(SITE), true);
   check("a poll controlled by the pin's canister is not governed by ic-git",
     impostor.checks.find((k) => k.id === "poll-governed")?.state, BAD);
   check("no serving canister in config.js is a configuration error, not a pass",
+    computeVerdict({ ...healthy, anchors: { ...healthy.anchors, site: undefined } }).verdict, RED);
+  check("no ic-git canister in config.js is a configuration error, not a pass",
     computeVerdict({ ...healthy, anchors: { ...healthy.anchors, icGit: undefined } }).verdict, RED);
+
+  // ic-git's split (ic-git docs/CANISTER_SPLIT.md): the page is served by the
+  // git canister, and ic-git itself is the poll canister's controller. An
+  // election pinned before it names ic-git as the serving canister, and its
+  // pinned module is ic-git's of that day: the page refuses it rather than
+  // reading one canister as the other.
+  const preSplit = computeVerdict({ ...healthy, pin: { ...pin, site_canister: IC_GIT } });
+  check("an election pinned before the split (ic-git as the serving canister) -> RED", preSplit.verdict, RED);
+  check("the verdict names the canister that served the page",
+    detailOf(preSplit, "site-id").includes(IC_GIT) && detailOf(preSplit, "site-id").includes(SITE), true);
+  // The git canister holds no keys and controls nothing; a poll canister it
+  // controls is not governed by ic-git, whatever the git canister runs.
+  const pollByGit = computeVerdict({ ...healthy, poll: certified("7".repeat(64), [SITE]) });
+  check("a poll canister controlled by the git canister -> RED", pollByGit.verdict, RED);
+  check("the verdict names the git canister as the poll's controller",
+    detailOf(pollByGit, "poll-governed").includes("the git canister"), true);
 
   // Likewise the registry: the pin names a chain and a contract, and the
   // contract must be the one the bundle pins for that chain. Records that
@@ -434,33 +466,69 @@ group("verdict rules", () => {
   check("app record unreadable -> YELLOW",
     computeVerdict({ ...healthy, appRecord: { error: "RPC down" } }).verdict, YELLOW);
 
-  check("serving canister not controlled by the pinned governor -> RED",
-    computeVerdict({ ...healthy, site: certified("c".repeat(64), ["aaaaa-aa"]) }).verdict, RED);
-  check("serving canister held by the governor and someone else -> RED",
-    computeVerdict({ ...healthy, site: certified("c".repeat(64), ["aaaaa-aa", GOVERNOR.id]) }).verdict, RED);
-  check("serving canister held by nobody is not the governor -> RED",
-    computeVerdict({ ...healthy, site: certified("c".repeat(64), []) }).verdict, RED);
+  // Each of ic-git's canisters under its own governor. The same rules for
+  // both, run once for each, and the two governors are not interchangeable.
+  for (const [label, key, own, other] of [
+    ["serving canister", "site", SITE_GOVERNOR, GOVERNOR],
+    ["ic-git", "icGit", GOVERNOR, SITE_GOVERNOR],
+  ]) {
+    const mod = healthy[key].moduleHash;
+    check(`${label} not controlled by its pinned governor -> RED`,
+      computeVerdict({ ...healthy, [key]: certified(mod, ["aaaaa-aa"]) }).verdict, RED);
+    check(`${label} held by its governor and someone else -> RED`,
+      computeVerdict({ ...healthy, [key]: certified(mod, ["aaaaa-aa", own.id]) }).verdict, RED);
+    check(`${label} held by nobody is not its governor -> RED`,
+      computeVerdict({ ...healthy, [key]: certified(mod, []) }).verdict, RED);
+    check(`${label} held by the other canister's governor -> RED`,
+      computeVerdict({ ...healthy, [key]: certified(mod, [other.id]) }).verdict, RED);
+  }
+  check("ic-git's state unreadable cannot reach GREEN",
+    computeVerdict({ ...healthy, icGit: { error: "unreachable" } }).verdict, YELLOW);
+  check("a refused ic-git certificate cannot reach GREEN",
+    computeVerdict({ ...healthy, icGit: badSig }).verdict, YELLOW);
 
-  check("a governor that has a controller -> RED",
-    computeVerdict({ ...healthy, governor: certified(GOVERNOR.module, ["aaaaa-aa"]) }).verdict, RED);
-  check("a governor running another module -> RED",
-    computeVerdict({ ...healthy, governor: certified("f".repeat(64), []) }).verdict, RED);
-  check("governor unreadable -> YELLOW",
-    computeVerdict({ ...healthy, governor: { error: "unreachable" } }).verdict, YELLOW);
-  check("a refused governor certificate -> YELLOW",
-    computeVerdict({ ...healthy, governor: badSig }).verdict, YELLOW);
-  check("no governor pinned is a configuration error, not a pass",
+  for (const [label, key, anchor] of [
+    ["ic-git's governor", "governor", "governor"],
+    ["the git canister's governor", "siteGovernor", "siteGovernor"],
+  ]) {
+    check(`${label} has a controller -> RED`,
+      computeVerdict({ ...healthy, [key]: certified(GOVERNOR.module, ["aaaaa-aa"]) }).verdict, RED);
+    check(`${label} runs another module -> RED`,
+      computeVerdict({ ...healthy, [key]: certified("f".repeat(64), []) }).verdict, RED);
+    check(`${label} unreadable -> YELLOW`,
+      computeVerdict({ ...healthy, [key]: { error: "unreachable" } }).verdict, YELLOW);
+    check(`${label}'s certificate refused -> YELLOW`,
+      computeVerdict({ ...healthy, [key]: badSig }).verdict, YELLOW);
+    check(`${label} not pinned is a configuration error, not a pass`,
+      computeVerdict({ ...healthy, anchors: { ...healthy.anchors, [anchor]: undefined } }).verdict, RED);
+  }
+  check("no anchors at all is a configuration error, not a pass",
     computeVerdict({ ...healthy, anchors: {} }).verdict, RED);
 
-  // Under the governor every module ic-git runs was voted; the record is
-  // corroboration, so its absence or lag warns rather than blocks, as in
+  // Under its governor every module each canister runs was voted; the record
+  // is corroboration, so its absence or lag warns rather than blocks, as in
   // ic-git's own rule.
-  check("ic-git#canister record absent -> YELLOW",
-    computeVerdict({ ...healthy, canisterRecord: null }).verdict, YELLOW);
-  check("ic-git#canister record naming another module -> YELLOW",
-    computeVerdict({ ...healthy, canisterRecord: { commit: "d".repeat(40), bundleHash: "9".repeat(64), updatedAt: 1n } }).verdict, YELLOW);
-  check("ic-git#canister record unreadable -> YELLOW",
-    computeVerdict({ ...healthy, canisterRecord: { error: "RPC down" } }).verdict, YELLOW);
+  for (const [key, name] of [["canisterRecord", "ic-git#canister"], ["gitRecord", "ic-git#git"]]) {
+    check(`${name} record absent -> YELLOW`,
+      computeVerdict({ ...healthy, [key]: null }).verdict, YELLOW);
+    check(`${name} record naming another module -> YELLOW`,
+      computeVerdict({ ...healthy, [key]: { commit: "d".repeat(40), bundleHash: "9".repeat(64), updatedAt: 1n } }).verdict, YELLOW);
+    check(`${name} record unreadable -> YELLOW`,
+      computeVerdict({ ...healthy, [key]: { error: "RPC down" } }).verdict, YELLOW);
+  }
+  // Each canister is held to its own record: swapped, neither matches.
+  check("the two canisters' records are not interchangeable",
+    computeVerdict({ ...healthy, canisterRecord: healthy.gitRecord, gitRecord: healthy.canisterRecord }).verdict, YELLOW);
+
+  // ic-git's module is read and judged, not pinned: a voted upgrade of it
+  // during the window, with its record, changes nothing the election froze
+  // (the poll canister and the served page are each pinned on their own).
+  check("a voted, recorded upgrade of ic-git stays GREEN",
+    computeVerdict({
+      ...healthy,
+      icGit: certified("4".repeat(64), [GOVERNOR.id]),
+      canisterRecord: { commit: "d".repeat(40), bundleHash: "4".repeat(64), updatedAt: 1n },
+    }).verdict, GREEN);
 
   check("YELLOW requires acknowledgement",
     computeVerdict({ ...healthy, canisterRecord: null }).ballot, "requires-acknowledgement");
@@ -469,8 +537,8 @@ group("verdict rules", () => {
   // checks; the clamp must not lift it to YELLOW.
   const upgraded = computeVerdict({
     ...healthy,
-    site: certified("9".repeat(64), [GOVERNOR.id]),
-    canisterRecord: { commit: "d".repeat(40), bundleHash: "9".repeat(64), updatedAt: 1n },
+    site: certified("9".repeat(64), [SITE_GOVERNOR.id]),
+    gitRecord: { commit: "f".repeat(40), bundleHash: "9".repeat(64), updatedAt: 1n },
     lastSeenModuleHash: "c".repeat(64),
   });
   check("change detection does not raise RED to YELLOW", upgraded.verdict, RED);
@@ -481,11 +549,18 @@ group("verdict rules", () => {
 
   check("an election with no pin -> RED", computeVerdict({ ...healthy, pin: null }).verdict, RED);
 
-  // The trust anchor and the code that applies it must agree: config.js pins
-  // the governor by id and module, and so does the vendored core. A re-sync
-  // that brings a successor governor must bring a new pin here too.
-  check("config.js pins the governor ic-git's core pins",
+  // The trust anchors and the code that applies them must agree: config.js
+  // pins ic-git's two canisters and their governors, and so does the
+  // vendored core. A re-sync that brings a successor governor, or moves a
+  // canister, must bring a new pin here too.
+  check("config.js pins ic-git's governor as ic-git's core does",
     config.governor, Verifier.DEFAULTS.governor);
+  check("config.js pins the git canister's governor as ic-git's core does",
+    config.siteGovernor, Verifier.DEFAULTS.gitGovernor);
+  check("config.js names ic-git as ic-git's core does",
+    config.icGitCanisterId, Verifier.DEFAULTS.canister);
+  check("config.js serves from the git canister ic-git's core pins",
+    config.siteCanisterId, Verifier.DEFAULTS.git);
   check("config.js pins the registry ic-git's core pins, on the same chain",
     config.registries[Verifier.DEFAULTS.chainId]?.address, Verifier.DEFAULTS.registry);
 });
@@ -509,16 +584,16 @@ function withPage(href, baseURI, fn) {
 }
 
 group("page host (config.js)", () => {
-  check("served from an icp0.io gateway: mainnet", hostFor("https://umobs-yiaaa-aaaab-agyrq-cai.raw.icp0.io/site/ic-vote/"), "https://icp-api.io");
-  check("a local gateway: the replica", hostFor("http://umobs.raw.localhost:4943/site/ic-vote/"), "http://127.0.0.1:4943");
+  check("served from an icp0.io gateway: mainnet", hostFor("https://34koz-jyaaa-aaaab-ahejq-cai.raw.icp0.io/site/ic-vote/"), "https://icp-api.io");
+  check("a local gateway: the replica", hostFor("http://34koz.raw.localhost:4943/site/ic-vote/"), "http://127.0.0.1:4943");
   check("a lookalike host is not icp0.io's", hostFor("https://icp0.io.evil.example/"), "http://127.0.0.1:4943");
   check("no URL: the replica", hostFor(null), "http://127.0.0.1:4943");
   check("not a URL: the replica", hostFor(""), "http://127.0.0.1:4943");
   check("a name merely ending in icp0.io is not icp0.io's", hostFor("https://evilicp0.io/"), "http://127.0.0.1:4943");
   // Under ic-git's loader the page runs on the loader's origin with <base> at
   // the served URL: the base, not location, says where it came from.
-  withPage("file:///Users/someone/loader.html?repo=ic-vote", "https://umobs-yiaaa-aaaab-agyrq-cai.raw.icp0.io/site/ic-vote/", () => {
-    check("pageURL prefers document.baseURI to location", pageURL(), "https://umobs-yiaaa-aaaab-agyrq-cai.raw.icp0.io/site/ic-vote/");
+  withPage("file:///Users/someone/loader.html?repo=ic-vote", "https://34koz-jyaaa-aaaab-ahejq-cai.raw.icp0.io/site/ic-vote/", () => {
+    check("pageURL prefers document.baseURI to location", pageURL(), "https://34koz-jyaaa-aaaab-ahejq-cai.raw.icp0.io/site/ic-vote/");
     check("...so the loaded page talks to mainnet", hostFor(pageURL()), "https://icp-api.io");
   });
   withPage("file:///Users/someone/loader.html?repo=ic-vote", undefined, () => {
@@ -527,30 +602,30 @@ group("page host (config.js)", () => {
 });
 
 group("development overrides only on a local page (config.js)", () => {
-  for (const u of ["http://localhost:8080/", "http://umobs.raw.localhost:4943/site/ic-vote/", "http://127.0.0.1:4943/", "http://127.0.0.2:8080/", "http://[::1]:4943/"]) {
+  for (const u of ["http://localhost:8080/", "http://34koz.raw.localhost:4943/site/ic-vote/", "http://127.0.0.1:4943/", "http://127.0.0.2:8080/", "http://[::1]:4943/"]) {
     check(`local: ${u}`, isLocal(u), true);
   }
-  for (const u of ["https://umobs-yiaaa-aaaab-agyrq-cai.raw.icp0.io/site/ic-vote/", "https://localhost.evil.example/", "https://127.0.0.1.evil.example/", "file:///Users/someone/loader.html", "", null]) {
+  for (const u of ["https://34koz-jyaaa-aaaab-ahejq-cai.raw.icp0.io/site/ic-vote/", "https://localhost.evil.example/", "https://127.0.0.1.evil.example/", "file:///Users/someone/loader.html", "", null]) {
     check(`not local: ${u}`, isLocal(u), false);
   }
   const q = "?canister=aaaaa-aa&host=https://evil.example";
-  const deployed = configFromURL("https://umobs-yiaaa-aaaab-agyrq-cai.raw.icp0.io/site/ic-vote/" + q);
+  const deployed = configFromURL("https://34koz-jyaaa-aaaab-ahejq-cai.raw.icp0.io/site/ic-vote/" + q);
   check("a deployed page ignores ?canister=", deployed.pollCanisterId, config.pollCanisterId);
   check("a deployed page ignores ?host=", deployed.host, config.host);
-  const local = configFromURL("http://umobs.raw.localhost:4943/site/ic-vote/" + q);
+  const local = configFromURL("http://34koz.raw.localhost:4943/site/ic-vote/" + q);
   check("a local page takes ?canister=", local.pollCanisterId, "aaaaa-aa");
   check("a local page takes ?host=", local.host, "https://evil.example");
   // Under a verifier's <base> the served URL decides, and is where the
   // parameters are read, even when the verifier itself was opened from
   // localhost.
-  withPage("http://localhost:8080/loader.html" + q, "https://umobs-yiaaa-aaaab-agyrq-cai.raw.icp0.io/site/ic-vote/", () => {
+  withPage("http://localhost:8080/loader.html" + q, "https://34koz-jyaaa-aaaab-ahejq-cai.raw.icp0.io/site/ic-vote/", () => {
     check("under the loader, a deployed page ignores the loader's ?canister=", configFromURL().pollCanisterId, config.pollCanisterId);
   });
-  withPage("http://localhost:8080/loader.html", "http://umobs.raw.localhost:4943/site/ic-vote/" + q, () => {
+  withPage("http://localhost:8080/loader.html", "http://34koz.raw.localhost:4943/site/ic-vote/" + q, () => {
     check("under the loader, a local page takes the served URL's ?canister=", configFromURL().pollCanisterId, "aaaaa-aa");
     check("...and its ?host=", configFromURL().host, "https://evil.example");
   });
-  withPage("http://localhost:8080/loader.html" + q, "http://umobs.raw.localhost:4943/site/ic-vote/", () => {
+  withPage("http://localhost:8080/loader.html" + q, "http://34koz.raw.localhost:4943/site/ic-vote/", () => {
     check("under the loader, the loader's own ?canister= is not read", configFromURL().pollCanisterId, config.pollCanisterId);
   });
   // Nothing but canister and host moves: with neither given, a local page's
@@ -833,7 +908,7 @@ async function live(canisterId, host) {
   dfx(["canister", "call", "--network", "local", "--identity", ADMIN_IDENTITY, canisterId,
     "pin_release", `(${newId}:nat64, record {
       repo = "ic-vote"; commit = "${"0".repeat(40)}"; bundle_sha256 = "${"0".repeat(64)}";
-      site_canister = "umobs-yiaaa-aaaab-agyrq-cai"; module_sha256 = "${"0".repeat(64)}";
+      site_canister = "34koz-jyaaa-aaaab-ahejq-cai"; module_sha256 = "${"0".repeat(64)}";
       poll_module_sha256 = "${"0".repeat(64)}";
       registry_chain_id = 11155111:nat64;
       registry_address = "0xa1362DAda583c56a395D305a8C7A458E0B62A209" })`]);

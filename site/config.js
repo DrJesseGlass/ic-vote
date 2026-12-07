@@ -1,7 +1,7 @@
 // Deployment configuration, and the trust anchors that go with it.
 //
-// This file is INSIDE the verified bundle, deliberately. The governor pin
-// below, the registry endpoints and the serving canister are the web of trust
+// This file is INSIDE the verified bundle, deliberately. The governor pins
+// below, the registry endpoints and ic-git's two canisters are the web of trust
 // this page applies (ic-git docs/GOVERNANCE.md: the client decides whom it
 // trusts; the chain only records). If they lived in a fetched config, an
 // attacker who could serve a config could name a governor of their own, and
@@ -18,19 +18,32 @@ export const config = {
   /// The poll canister holding elections. Set at deploy time.
   pollCanisterId: null,
 
-  /// The ic-git canister serving this bundle, set at deploy time with the
-  /// poll canister. A trust anchor, not a fallback: the verdict reads this
-  /// canister's state and treats it as ic-git, and the election's pin must
-  /// name it. The pin is the administrator's word; if the page took ic-git
-  /// from the pin, a pin could name another instance of ic-git's module with
+  /// ic-git is two canisters since its split (ic-git docs/CANISTER_SPLIT.md,
+  /// the cut of 2026-11-16), and the verdict reads both, each as what it is.
+  /// Trust anchors, not fallbacks, and both set here rather than taken from
+  /// the election's pin: the pin is the administrator's word, and a pin that
+  /// could name ic-git could name another instance of its modules with
   /// approvers of the administrator's choosing, and the governance checks
-  /// would be made against that instead of the canister that served the page.
-  siteCanisterId: "umobs-yiaaa-aaaab-agyrq-cai",
+  /// would be made against that instead of the canisters this page runs on.
+  ///
+  /// ic-git itself, the authority: the poll canister's only controller,
+  /// whose deploy queue installs an approved commit's app.wasm there, and
+  /// the publisher of the registry records. Its /api answers what a repo
+  /// is. ic-git's core pins it as DEFAULTS.canister.
+  icGitCanisterId: "umobs-yiaaa-aaaab-agyrq-cai",
+
+  /// The git canister: it serves this bundle (umobs answers the old /site/
+  /// URLs with a redirect here) and holds the commits, and controls nothing.
+  /// The election's pin must name it (`site_canister`), and its module is
+  /// the one the pin freezes for the voting window (`module_sha256`). Set at
+  /// deploy time with the poll canister. ic-git's core pins it as
+  /// DEFAULTS.git.
+  siteCanisterId: "34koz-jyaaa-aaaab-ahejq-cai",
 
   /// ic-git's ProvenanceRegistry, by chain id: the contract its records are
   /// read from, and a JSON-RPC endpoint to read it through. The election's
-  /// pin names the chain, and must name this address on it: like the serving
-  /// canister above, the registry is an anchor the pin is checked against,
+  /// pin names the chain, and must name this address on it: like the
+  /// canisters above, the registry is an anchor the pin is checked against,
   /// not a value taken from the pin. The pin is the administrator's word, and
   /// a pin naming a contract of theirs would make the registry agree with
   /// whatever the pin says, which is the one thing the registry is read to
@@ -44,14 +57,16 @@ export const config = {
     },
   },
 
-  /// ic-git's governor: the canister that alone controls the serving
-  /// canister, has no controllers of its own, and installs ic-git's code only
-  /// when ic-git's approvers vote it through (ic-git docs/GOVERNOR.md). Pinned
-  /// here by id AND module hash, as ic-git's own core pins it (its DEFAULTS;
-  /// tools/test-site-lib.mjs checks the two agree): "a canister nobody
-  /// controls" would not do, since an immutable controller is only as good
-  /// as the code it runs. A successor governor is a Handover vote in ic-git
-  /// and a new pin here, which changes this bundle's hash -- the alarm above.
+  /// The governors: each the one controller of one of ic-git's canisters,
+  /// with no controllers of its own, installing that canister's code only
+  /// when ic-git's approvers vote it through (ic-git docs/GOVERNOR.md). Two
+  /// instances of the same module. Pinned here by id AND module hash, as
+  /// ic-git's own core pins them (DEFAULTS.governor and
+  /// DEFAULTS.gitGovernor; tools/test-site-lib.mjs checks they agree): "a
+  /// canister nobody controls" would not do, since an immutable controller
+  /// is only as good as the code it runs. A successor governor is a
+  /// Handover vote in ic-git and a new pin here, which changes this
+  /// bundle's hash -- the alarm above.
   ///
   /// This replaces the trusted verifier set of the first design. What vouches
   /// for the code the canisters run is no longer reviewers attesting a hash
@@ -59,11 +74,21 @@ export const config = {
   /// code, read from the IC's certificates, and the record ic-git publishes
   /// when it does (site/lib/verifier.js, section 4).
   ///
-  /// egbya since ic-git's handover of 2026-11-29 (ic-git docs/GOVERNOR.md,
-  /// "The handover of 2026-11-29"), whose module refuses unsigned changes
-  /// at ingress; 7kkwl, its predecessor, gave the serving canister up then.
+  /// `governor` governs ic-git (icGitCanisterId): egbya since ic-git's
+  /// handover of 2026-11-29 (ic-git docs/GOVERNOR.md, "The handover of
+  /// 2026-11-29"), whose module refuses unsigned changes at ingress; 7kkwl,
+  /// its predecessor, gave ic-git up then. It records what ic-git runs as
+  /// `ic-git#canister`.
   governor: {
     id: "egbya-oiaaa-aaaab-ahgaq-cai",
+    module: "b404b94e83ba24198e9e0ee6aeee078181017bff7d94c743dcdaa972f1568a7d",
+  },
+
+  /// `siteGovernor` governs the git canister (siteCanisterId): eba6u since
+  /// the same handover (3hps4 before it, from the split). It records what
+  /// the git canister runs as `ic-git#git`.
+  siteGovernor: {
+    id: "eba6u-dqaaa-aaaab-ahgaa-cai",
     module: "b404b94e83ba24198e9e0ee6aeee078181017bff7d94c743dcdaa972f1568a7d",
   },
 };
@@ -107,7 +132,7 @@ export function isLocal(url) {
 /// own page.
 ///
 /// Note what is and is not overridable: the canister and host can be pointed
-/// at a local replica, but the governor pin cannot, because a URL parameter
+/// at a local replica, but the governor pins cannot, because a URL parameter
 /// that could weaken the trust anchors would be a phishing primitive -- send
 /// a voter a link naming a governor of your own and the page renders confident.
 /// The same holds for the canister and host on a deployed page: a link with
