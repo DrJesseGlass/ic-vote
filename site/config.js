@@ -58,9 +58,13 @@ export const config = {
   /// after the fact but the controller structure itself: who can install
   /// code, read from the IC's certificates, and the record ic-git publishes
   /// when it does (site/lib/verifier.js, section 4).
+  ///
+  /// egbya since ic-git's handover of 2026-11-29 (ic-git docs/GOVERNOR.md,
+  /// "The handover of 2026-11-29"), whose module refuses unsigned changes
+  /// at ingress; 7kkwl, its predecessor, gave the serving canister up then.
   governor: {
-    id: "7kkwl-baaaa-aaaab-ag6rq-cai",
-    module: "a71ff65df07a3d3b79e383f7bf8b7bf912fd0bac5135936ed2c4cd90b68a641f",
+    id: "egbya-oiaaa-aaaab-ahgaq-cai",
+    module: "b404b94e83ba24198e9e0ee6aeee078181017bff7d94c743dcdaa972f1568a7d",
   },
 };
 
