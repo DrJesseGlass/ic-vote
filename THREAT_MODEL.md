@@ -21,6 +21,7 @@ able to, and any change that adds a row is a design regression.
 | T5 | The HTTP gateway | For *non-verifying users*: delivers the bundle and can lie about it. For **everyone**: sees the source IP and timing of every request, including ballot submissions (2.7) | Integrity: yes, per-user, by running the verifier. Metadata: no |
 | T6 | The election administrator, for *availability* only | Can stop or delay an election | Partially (open bulletin board makes censorship evident) |
 | T7 | The controllers of the poll and site canisters, *bounded by the pin* | A controller can upgrade a canister, replacing the code that counts ballots or the page that collects them | Not removable, but contained: the election pins both module hashes for the window (see 2.5), so a mid-window change is a RED verdict rather than a silent one |
+| T8 | Whoever controls the DNS of the page's own hostname (`HOME` in site/config.js, `vote.jesse.glass`) | Can point the name at a server of their own, which then has the page's origin: it reads the voting key each voter's browser keeps there, and serves a page that says whatever it likes to a voter who does not verify independently (2.8) | Not while the key is kept in the browser at an origin a DNS name defines. A hostname from ic-git's name service moves this from a DNS zone to a canister's record (ROADMAP.md) |
 
 Deliberately **not** on the list, and this is the point of the project:
 
@@ -28,7 +29,8 @@ Deliberately **not** on the list, and this is the point of the project:
   and the controller structure is read from the IC's certificates, not asked);
 - the CI pipeline, its secrets, and everyone with commit access to it
   (no standing deploy credential exists);
-- the DNS registrar and CDN (no mutable hosting layer);
+- a CDN (no mutable hosting layer), and DNS, except the page's own name
+  (T8);
 - the tallier's honesty (E2E-V proofs replace it);
 - the canister's ability to read ballots (vetKD replaces it -- V1 onward).
 
@@ -218,6 +220,42 @@ as closing exactly that.
 shows that *some* anonymous member revoted and how many times, without
 identifying them. This is inherent to last-ballot-counts (section 3) and is
 stated rather than hidden.
+
+### 2.8 The page's origin
+
+*Attack:* another page at the page's origin reads what the page keeps in
+the browser: the voter's identity key, which signs ballots and is the
+enrolment credential.
+
+*Until 2026-12:* the page was used at `/site/ic-vote/` on ic-git's git
+canister, a gateway host where every site ic-git serves shares one
+origin. Any tenant's page there could read the key. No row of section 1
+named this. It was an exposure to every ic-git tenant, which is worse
+than any row.
+
+*Here:* the page runs at its own origin, `HOME` (site/config.js), a
+hostname at which the git canister serves this site and nothing else. At
+any IC gateway host it stops before touching storage and links there
+(app.js `boot`; tools/test-site-lib.mjs boots the staged page at both and
+records every storage access). The responses at `HOME` are certified by
+the git canister and checked by the IC's gateway, like those at
+`/site/`.
+
+*Residual:* T8. The origin is defined by a DNS name, and whoever controls
+the zone can point the name at a server of their own. The IC's
+certification does not reach a server that is not the IC. Such a server
+has the origin, and with it every key voters kept under it, and can serve
+a page that claims any verdict. A voter is protected only by an
+independent check. ic-git's extensions do not yet check the page at
+`HOME`, because ic-git's core pins its own console's domain, not tenants'.
+ic-git's loader runs the page from `/site/`, so what it shows is the
+notice. Both are ic-git's to extend. The page's own verdict is computed
+by the page, so a substituted page can fake it (2.1 holds only for the
+reviewed page). The planned successor is a hostname from ic-git's name
+service, scoped under a handle rather than a flat name anyone can buy,
+whose binding is a canister's record rather than a zone's. Moving to it
+changes the origin, and keys kept in browsers do not follow, so it is
+done while no election is open.
 
 ## 3. Coercion resistance, stated honestly
 

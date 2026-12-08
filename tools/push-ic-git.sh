@@ -45,7 +45,8 @@
 #      than merged. When the tip already matches, nothing is asked and the
 #      run goes straight to watching, which is how to resume a wait.
 #   6. /api/NAME/deploys is polled until the deploy of that commit reports,
-#      and /site/NAME/ is checked to be serving it. When the repo requires
+#      and /site/NAME/ is checked to be serving it, and on mainnet the
+#      page's own origin too (site/config.js HOME). When the repo requires
 #      votes, the deploy is held until a voter approves the commit; the
 #      script says which commit, reports each vote cast on it from
 #      /api/NAME/votes/COMMIT, and warns if none has arrived after five
@@ -342,8 +343,25 @@ else
   echo "NOT SERVED: /site/$repo/ is ${served:+at $served}${served:-not configured}. Set 'serve as site' to site in the console; the deploy above is done regardless." >&2
 fi
 
+# The page runs at its own origin; at /site/ it only links there. HOME is
+# read from the source, which is what was staged.
+ballot="$origin/site/$repo/"
+if [ "$network" = ic ]; then
+  home=$(node -e 'import(process.argv[1]).then((m) => process.stdout.write(m.HOME))' "file://$PWD/site/config.js")
+  at_home=$(curl -sS -A ic-vote-push -D - -o /dev/null "$home/" 2>/dev/null | sed -n 's/^x-ic-git-commit: *//Ip' | tr -d '\r' || true)
+  if [ "$at_home" = "$commit" ]; then
+    echo "at home         : $home/  (commit $commit)"
+    ballot="$home/"
+  else
+    echo "NOT AT HOME: $home/ ${at_home:+serves $at_home}${at_home:-does not answer as this site}. Voters are sent there from /site/$repo/." >&2
+    echo "  Its DNS, set_site_domains(\"$repo\", ...) and its registration with the boundary nodes are in" >&2
+    echo "  ic-git docs/TENANCY.md, \"Custom domains\"; README, \"Its own origin\"." >&2
+    ballot="$home/ (not answering yet)"
+  fi
+fi
+
 say "done"
-echo "ballot page : $origin/site/$repo/"
+echo "ballot page : $ballot"
 echo "poll        : $app"
 echo "commit      : $commit"
 echo "app.wasm    : $wasm_sha"

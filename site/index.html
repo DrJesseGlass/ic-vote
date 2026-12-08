@@ -16,6 +16,15 @@
     </header>
 
     <!--
+      Shown instead of everything below when the page is opened at an IC
+      gateway host rather than its own origin (config.js, HOME).
+    -->
+    <section id="moved" class="panel hidden">
+      <h2>This page lives at its own address</h2>
+      <p id="moved-detail"></p>
+    </section>
+
+    <!--
       The verdict panel comes before the ballot in the document, not just
       visually. A voter who scrolls past a warning to reach the ballot has
       been shown the warning; a voter who reaches the ballot first has not.

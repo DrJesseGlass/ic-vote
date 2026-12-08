@@ -374,8 +374,18 @@ What V0 needs from ic-git, and where each stands:
    went through the same path.
 4. **Multi-chain EVM config** -- currently single-chain (Sepolia); needed to
    put the election's provenance on the chain the organization actually uses.
+5. **The page's own origin** -- stage A in this repo, 2026-12: the page runs
+   at `https://vote.jesse.glass/`, a custom domain set up by hand (README,
+   "Its own origin"), and at `/site/ic-vote/`, where every ic-git site
+   shares the origin and ic-git #249 sandboxes pages, it only links there.
+   It costs a trust row (THREAT_MODEL.md T8: the zone's controller) and,
+   for now, the extensions' check. On ic-git's side: stage B, a hostname
+   from its name service, scoped under a handle and bound by a canister's
+   record rather than a DNS zone. That moves the origin, so it waits for a
+   time with no election open. And a way for the extensions to check a
+   tenant's domain (today the core pins only the console's).
 
-Item 4 is what remains on ic-git's side. One gap is this repo's: the
+Items 4 and 5 are what remain on ic-git's side. One gap is this repo's: the
 election's own `certified_head` certificate (check G) is still taken apart
 structurally and not authenticated, because ic-git's reader is built around
 the two canister paths it needs; a certificate verifier for arbitrary paths,

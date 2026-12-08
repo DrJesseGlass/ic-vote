@@ -323,6 +323,16 @@ than publish boards its own verifiers would reject.
 - `config.pollCanisterId` is `null` and must be set at deploy time. Until then
   the page reports RED with "nothing to verify", which is the right thing for
   it to say.
+- The page runs only at its own origin, `https://vote.jesse.glass/`, and on
+  a local replica. At an IC gateway host it shows a link there and nothing
+  else (README, "Its own origin"). Three things follow:
+  - ic-git's extensions don't check the page at that domain yet, since
+    ic-git's core pins only its own console's domain;
+  - ic-git's loader runs the page from `/site/ic-vote/`, so it shows the
+    notice;
+  - the domain's DNS is a trust row (THREAT_MODEL.md T8).
+
+  All three are ROADMAP.md, dependencies on ic-git, item 5.
 - CI (`.github/workflows/ci.yml`) runs the offline half of `tools/check.sh`
   and the dependency gate (`deny.toml`) on every pull request. The live half
   is still run by hand, and the workflow lists the offline steps itself

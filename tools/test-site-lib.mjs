@@ -37,7 +37,7 @@ import * as candid from "../site/lib/candid.js";
 import { Agent, Ed25519Identity, requestId } from "../site/lib/agent.js";
 import { certifiedData, parseCertificate, hashTree } from "../site/lib/certificate.js";
 import * as eh from "../site/lib/election-hash.js";
-import { config, configFromURL, hostFor, isLocal, pageURL } from "../site/config.js";
+import { HOME, config, configFromURL, hostFor, isLocal, movedTo, pageURL } from "../site/config.js";
 import { computeVerdict, GREEN, YELLOW, RED, BAD } from "../site/lib/verifier.js";
 import { canisterState, localRootKey } from "../site/lib/provenance.js";
 import { Verifier } from "../site/lib/ic-git-core.js";
@@ -601,6 +601,47 @@ group("page host (config.js)", () => {
   });
 });
 
+group("the page's own origin (config.js HOME)", () => {
+  const u = new URL(HOME);
+  check("HOME is an origin, exactly", u.origin, HOME);
+  check("...over https", u.protocol, "https:");
+  check("served from HOME: mainnet", hostFor(`${HOME}/`), "https://icp-api.io");
+  check("any path at HOME: mainnet", hostFor(`${HOME}/index.html?x=1#y`), "https://icp-api.io");
+  // Matched by origin: anything else that merely looks like it is someone
+  // else's, and gets the replica, which is not there.
+  const host = u.host;
+  for (const other of [`https://${host}.evil.example/`, `https://x.${host}/`, `https://evil${host}/`, `http://${host}/`, `https://${host}:8443/`]) {
+    check(`not HOME: ${other}`, hostFor(other), "http://127.0.0.1:4943");
+  }
+  // At a gateway host every site ic-git serves shares the origin: the page
+  // there says where it lives and touches nothing.
+  for (const g of [
+    "https://34koz-jyaaa-aaaab-ahejq-cai.raw.icp0.io/site/ic-vote/",
+    "https://34koz-jyaaa-aaaab-ahejq-cai.icp0.io/site/ic-vote/",
+    "https://x--34koz-jyaaa-aaaab-ahejq-cai.icp0.io/site/ic-vote/",
+    "https://34koz-jyaaa-aaaab-ahejq-cai.ic0.app/site/ic-vote/",
+    "https://34koz-jyaaa-aaaab-ahejq-cai.icp1.io/site/ic-vote/",
+    "https://34koz-jyaaa-aaaab-ahejq-cai.icp.net/site/ic-vote/",
+    "https://icp0.io/",
+  ]) {
+    check(`at a gateway, sent home: ${g}`, movedTo(g), `${HOME}/`);
+  }
+  for (const stay of [`${HOME}/`, `${HOME}/index.html`, "http://34koz.raw.localhost:4943/site/ic-vote/", "http://localhost:8080/",
+    "https://evilicp0.io/", "https://icp0.io.evil.example/", "file:///Users/someone/loader.html", "", null]) {
+    check(`not a gateway, runs: ${stay}`, movedTo(stay), null);
+  }
+  // Under the loader the base decides: ic-git's loader fetches the page at
+  // the git canister's /site/ URL, a gateway host, so what it runs is the
+  // notice.
+  withPage("file:///Users/someone/loader.html?repo=ic-vote", "https://34koz-jyaaa-aaaab-ahejq-cai.raw.icp0.io/site/ic-vote/", () => {
+    check("under the loader, a page based at /site/ic-vote/ is sent home", movedTo(pageURL()), `${HOME}/`);
+  });
+  withPage("file:///Users/someone/loader.html?repo=ic-vote", `${HOME}/`, () => {
+    check("under the loader, a page based at HOME runs", movedTo(pageURL()), null);
+    check("...against mainnet", hostFor(pageURL()), "https://icp-api.io");
+  });
+});
+
 group("development overrides only on a local page (config.js)", () => {
   for (const u of ["http://localhost:8080/", "http://34koz.raw.localhost:4943/site/ic-vote/", "http://127.0.0.1:4943/", "http://127.0.0.2:8080/", "http://[::1]:4943/"]) {
     check(`local: ${u}`, isLocal(u), true);
@@ -766,6 +807,73 @@ await group("staged site (tools/stage-site.mjs)", async () => {
       const want = key === "app.js" ? [] : Object.keys(await import(new URL(key, siteDir).href)).sort();
       check(`${key} exports the same names linked as it does as a module`, Object.keys(registry.get(key)).sort(), want);
     }
+
+    // Boot the linked page as a browser at `baseURI` would, with a DOM that
+    // records what is shown, and a localStorage and fetch that record every
+    // touch (and refuse it, as a sandboxed page's storage does). At a gateway
+    // host the page must show where it lives and touch neither. At HOME it
+    // must go on to storage, which shows the recorders see what they should.
+    const bootAt = async (baseURI) => {
+      const touched = [];
+      const nodes = new Map();
+      const node = (tag) => {
+        const n = {
+          tag, kids: [], classes: new Set(),
+          classList: { add: (c) => n.classes.add(c), remove: (c) => n.classes.delete(c), contains: (c) => n.classes.has(c) },
+          append: (...k) => n.kids.push(...k),
+          replaceChildren: (...k) => { n.kids = k; },
+          addEventListener: () => {},
+        };
+        return n;
+      };
+      const page = {
+        baseURI,
+        createElement: node,
+        getElementById: (id) => {
+          if (!nodes.has(id)) {
+            const n = node("section");
+            // As index.html has them: every panel but the verdict starts hidden.
+            if (id !== "verdict-panel") n.classes.add("hidden");
+            nodes.set(id, n);
+          }
+          return nodes.get(id);
+        },
+      };
+      const refuse = new Proxy({}, { get: (_t, k) => { touched.push(`localStorage.${String(k)}`); throw new Error("storage is not available"); } });
+      const browser = {
+        document: page, window: absorb, localStorage: refuse,
+        fetch: (u) => { touched.push(`fetch ${u}`); return Promise.reject(new Error("offline test")); },
+      };
+      const kept = {};
+      for (const [k, v] of Object.entries(browser)) {
+        kept[k] = Object.getOwnPropertyDescriptor(globalThis, k);
+        Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true });
+      }
+      process.on("unhandledRejection", swallow);
+      globalThis.__icVoteLinked = new Map();
+      try {
+        // In a block: the evaluation above declared the file's top-level
+        // names in this context already.
+        const body = linked.toString().split("const __modules = new Map();").join("const __modules = globalThis.__icVoteLinked;");
+        runInThisContext(`{\n${body}\n}`, { filename: "linked-app.js" });
+        await new Promise((r) => setTimeout(r, 50));
+      } finally {
+        process.off("unhandledRejection", swallow);
+        delete globalThis.__icVoteLinked;
+        for (const [k, d] of Object.entries(kept)) {
+          if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k];
+        }
+      }
+      return { nodes, touched };
+    };
+    const shared = await bootAt("https://34koz-jyaaa-aaaab-ahejq-cai.raw.icp0.io/site/ic-vote/");
+    check("at a gateway host the page touches no storage and fetches nothing", shared.touched, []);
+    check("...shows where it lives", shared.nodes.get("moved")?.classes.has("hidden"), false);
+    check("...linking HOME", shared.nodes.get("moved-detail")?.kids.find((k) => k?.tag === "a")?.href, `${HOME}/`);
+    check("...and no verdict", shared.nodes.get("verdict-panel")?.classes.has("hidden"), true);
+    const home = await bootAt(`${HOME}/`);
+    check("at HOME the page goes on to its stored key", home.touched.includes("localStorage.getItem"), true);
+    check("...and shows no notice", home.nodes.get("moved")?.classes.has("hidden") ?? true, true);
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
