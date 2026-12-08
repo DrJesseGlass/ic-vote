@@ -6,7 +6,7 @@
 // set alongside it. A layout where the ballot is present and later disabled
 // has a window in which it is present and enabled.
 
-import { configFromURL, isLocal, pageURL } from "./config.js";
+import { configFromURL, isLocal, movedTo, pageURL } from "./config.js";
 import { Agent, Ed25519Identity } from "./lib/agent.js";
 import { toHex, fromHex } from "./lib/sha256.js";
 import * as prov from "./lib/provenance.js";
@@ -39,6 +39,16 @@ const state = {
 // --- boot -----------------------------------------------------------------
 
 async function boot() {
+  // First, before anything reads or writes the browser's storage: at an IC
+  // gateway host that storage is shared with every site ic-git serves (or,
+  // sandboxed, throws), so the page there keeps no key and checks nothing.
+  // It says where it lives instead (config.js, HOME).
+  const home = movedTo(pageURL());
+  if (home) {
+    showMoved(home);
+    return;
+  }
+
   state.config = configFromURL();
   if (!state.config.pollCanisterId) {
     $("setup").classList.remove("hidden");
@@ -71,6 +81,19 @@ async function boot() {
       "Pick an election. Provenance is verified per election, because the pinned " +
       "release is part of the election, not of this page.");
   }
+}
+
+// A link, not a redirect: the voter sees where they are being sent, and a
+// page that navigates on its own is one more thing to explain.
+function showMoved(home) {
+  $("verdict-panel").classList.add("hidden");
+  $("moved").classList.remove("hidden");
+  $("moved-detail").replaceChildren(
+    "The ballot page is at ",
+    el("a", { href: home, textContent: home }),
+    ". This address is shared by every site ic-git serves, so the page keeps " +
+      "no voting key here and checks nothing. Open the link, and bookmark it."
+  );
 }
 
 // --- identity -------------------------------------------------------------

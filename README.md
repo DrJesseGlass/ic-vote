@@ -68,8 +68,9 @@ approved commit. The script names the commit to approve, reports each
 vote cast on it, and waits; a re-run with nothing new to push asks for no
 token and resumes the wait.
 
-The ballot page is then at `/site/NAME/` on ic-git, and the poll canister
-is the repo's app canister. Last, "publish site record to the EVM
+ic-git serves the page at `/site/NAME/`, and the poll canister is the
+repo's app canister. Voters use it at its own origin, below; at
+`/site/NAME/` it only links there. Last, "publish site record to the EVM
 registry" in the console attests the served page on chain as `NAME#site`;
 with votes required, that is the approved page.
 
@@ -80,6 +81,55 @@ it before pushing. With too little, the install still happens and
 `NAME#app` is not written, and the page shows RED until it is: the
 script says so and fails. `deploy_now` then installs the same module
 again and writes the record.
+
+### Its own origin
+
+The ballot page runs at `https://vote.jesse.glass/` (`HOME` in
+`site/config.js`), a hostname at which ic-git's git canister serves
+ic-vote's site and nothing else. At an IC gateway host (`/site/ic-vote/`
+on the git canister, under any gateway domain) every site ic-git serves
+shares one origin. A voting key kept in the browser there would be
+readable by any other tenant's page, and since ic-git #249 pages there
+run sandboxed, with no storage at all. So at a gateway host the page
+touches no storage, checks nothing, and links to `HOME`. On this machine
+(a local replica) it runs as before.
+
+Setting up the domain is done once, by ic-git's procedure (ic-git
+docs/TENANCY.md, "Custom domains"):
+
+1. In the `jesse.glass` zone (Route 53):
+
+   | name | type | value |
+   |---|---|---|
+   | `vote.jesse.glass` | CNAME | `vote.jesse.glass.icp1.io` |
+   | `_canister-id.vote.jesse.glass` | TXT | `34koz-jyaaa-aaaab-ahejq-cai` |
+   | `_acme-challenge.vote.jesse.glass` | CNAME | `_acme-challenge.vote.jesse.glass.icp2.io` |
+   | `_ic-git.vote.jesse.glass` | TXT | `ic-vote` |
+
+2. Once `dns.google` and `cloudflare-dns.com` both answer the `_ic-git`
+   record: `set_site_domains("ic-vote", vec { "vote.jesse.glass" })` on
+   ic-git (umobs), from the repo's owner or an operator. The git canister's
+   `/.well-known/ic-domains` then lists the name.
+3. `curl -sL https://icp.net/custom-domains/v1/vote.jesse.glass/validate`,
+   then the same URL without `/validate` with `-X POST`, then GET until
+   `registration_status` is `registered`. The certificate follows within
+   minutes.
+
+`tools/push-ic-git.sh` checks that `HOME` serves the pushed commit and
+says what is missing when it does not.
+
+What the move costs, said plainly. Whoever controls `jesse.glass`'s DNS
+can point the name elsewhere and take the origin, with the keys voters
+kept under it (THREAT_MODEL.md T8, 2.8). And ic-git's extensions check
+pages only at the hosts and domains ic-git's core pins. That is its own
+console's domain, not this one, so they load the page at `HOME`
+unchecked. Its responses are still certified by the git canister and
+verified by the IC's gateway. ic-git's loader fetches the page at
+`/site/ic-vote/`, so what it runs is the notice. A later hostname from
+ic-git's name service, scoped under a handle rather than a flat name
+anyone can buy, is the planned successor (ROADMAP.md). Moving to it
+changes the origin, and keys kept in browsers do not follow, so the move
+is made while no election is open.
 
 ## Reporting
 

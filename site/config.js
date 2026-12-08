@@ -10,9 +10,25 @@
 //
 // Reviewers: the addresses below are as load-bearing as any line of code here.
 
+/// The ballot page's own origin: a hostname at which ic-git's git canister
+/// serves this site and no other (ic-git docs/TENANCY.md, "Custom domains").
+/// The page runs here and, for development, on this machine. At an IC
+/// gateway host (`/site/ic-vote/` on the git canister) every site ic-git
+/// serves shares one origin. Whatever this page kept in the browser there --
+/// the voter's key -- any other tenant's page could read, and since ic-git
+/// #249 pages there run sandboxed, with no storage at all. So at a gateway
+/// host the page only says where it lives (movedTo, app.js).
+///
+/// An origin, exactly: no path, no trailing slash, https, default port. The
+/// domain's DNS is a trust anchor like the ids below: whoever controls it can
+/// point the name at a server of their own and have the origin, with every
+/// key voters kept under it (THREAT_MODEL.md 2.8).
+export const HOME = "https://vote.jesse.glass";
+
 export const config = {
-  /// Where to talk to the IC: mainnet when the page came from an icp0.io
-  /// gateway, the local replica otherwise. See pageURL for "came from".
+  /// Where to talk to the IC: mainnet when the page came from its own origin
+  /// (HOME) or an icp0.io gateway, the local replica otherwise. See pageURL
+  /// for "came from".
   host: hostFor(pageURL()),
 
   /// The poll canister holding elections. Set at deploy time.
@@ -103,14 +119,38 @@ export function pageURL() {
 }
 
 /// The IC API for a page served from `url` (null, or not a URL: local).
+/// HOME by origin, exactly: a name that merely starts or ends like it is
+/// someone else's.
 export function hostFor(url) {
   try {
-    const h = new URL(url).hostname;
+    const u = new URL(url);
+    if (u.origin === HOME) return "https://icp-api.io";
+    const h = u.hostname;
     if (h === "icp0.io" || h.endsWith(".icp0.io")) return "https://icp-api.io";
   } catch {
     // not a URL: fall through to the replica
   }
   return "http://127.0.0.1:4943";
+}
+
+/// The IC's gateway domains. A canister is served at every one of them, raw or
+/// not, and under any prefix a gateway drops (ic-git docs/TENANCY.md,
+/// "Console"), so each is the git canister's shared host.
+const GATEWAYS = ["icp0.io", "ic0.app", "icp1.io", "icp.net"];
+
+/// Where the ballot page lives, for a page served from `url` at an IC
+/// gateway host; null anywhere else (HOME, this machine, a URL that is not
+/// one). A page given an address here stops before it touches the browser's
+/// storage: at a shared host that storage is every tenant's, or, sandboxed,
+/// nobody's.
+export function movedTo(url) {
+  try {
+    const h = new URL(url).hostname;
+    if (GATEWAYS.some((g) => h === g || h.endsWith(`.${g}`))) return `${HOME}/`;
+  } catch {
+    // not a URL: not a gateway's
+  }
+  return null;
 }
 
 /// True for a page served from this machine: localhost, a *.localhost
