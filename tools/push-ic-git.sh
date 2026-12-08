@@ -50,6 +50,20 @@
 #      script says which commit, reports each vote cast on it from
 #      /api/NAME/votes/COMMIT, and warns if none has arrived after five
 #      minutes -- the usual cause being an approval of a different commit.
+#   7. When the repo is governed (ic-git the app canister's only
+#      controller), ic-git writes NAME#app to the registry after the
+#      install: the commit and the module hash, which the ballot page checks
+#      the poll canister against. Its outcome is waited for and reported.
+#      The record's gas is paid from the gas balance in ic-git of the
+#      wallet that pays for NAME (deposit_gas, in ckSepoliaETH). Without
+#      enough there, the install still happens and the record does not,
+#      every page shows RED until it is written, and the run fails, saying
+#      how to write it.
+#
+# The page's own record, NAME#site, is not written here: "publish site
+# record to the EVM registry" in the console does that, once the deploy is
+# served. An election pinned to this commit is RED until both records name
+# it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -115,6 +129,8 @@ votes=$(printf '%s' "$info" | jget required_votes)
 signed_only=$(printf '%s' "$info" | jget require_signed_push)
 echo "required votes  : ${votes:-0}"
 echo "signed pushes   : $([ "$signed_only" = true ] && echo required || echo "not required (this script signs anyway)")"
+governed=$(printf '%s' "$info" | jget governed)
+echo "governed        : $([ "$governed" = true ] && echo "yes: each install is recorded as $repo#app, its gas from the payer's gas balance" || echo no)"
 
 say "signing key"
 [ -f "$key" ] || { echo "no signing key at $key. Make one with: ssh-keygen -t ed25519 (or pass --signing-key PATH)" >&2; exit 1; }
@@ -193,16 +209,29 @@ say "deploy"
 # reported, and five minutes with none says so, since the likeliest reason
 # is an approval cast on another commit's page.
 st_commit=""; st_ok=""; st_msg=""; held=""; held_at=0; tally=""; quiet_warned=""
-# "<approvals> <rejections>" among the ballots on one commit, or nothing
-# when the read fails: a failed read is skipped, not taken as zero votes
-# (which would report votes vanishing and could raise the no-vote warning),
-# and it does not fail the pipeline, which under pipefail would end a wait
-# that is otherwise fine.
+# "<approvals> <objections> <ballots>" on one commit, as ic-git counts
+# them, or nothing when the read fails. /api/NAME/votes/COMMIT answers
+# { ballots, approvals, objections, required, reached }: a commit passes
+# when approvals minus objections reach the required votes, a rejection
+# counts for neither side, and a ballot whose caster has left the policy is
+# listed but not counted, so the counts are ic-git's, not a tally of the
+# list. A failed read is skipped, not taken as zero votes (which would
+# report votes vanishing and could raise the no-vote warning), and it does
+# not fail the pipeline, which under pipefail would end a wait that is
+# otherwise fine.
 ballots() {
   { api "$repo/votes/$1" 2>/dev/null || true; } | node -e '
-    let a = 0, r = 0;
-    try { for (const b of JSON.parse(require("fs").readFileSync(0, "utf8"))) b.approve ? a++ : r++; } catch (e) { process.exit(0); }
-    process.stdout.write(a + " " + r);'
+    let v;
+    try { v = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch (e) { process.exit(0); }
+    const count = (x) => Number.isSafeInteger(x) && x >= 0;
+    if (!v || !Array.isArray(v.ballots) || !count(v.approvals) || !count(v.objections)) process.exit(0);
+    process.stdout.write(v.approvals + " " + v.objections + " " + v.ballots.length);'
+}
+# A tally from ballots(), in words.
+tally_text() {
+  local a o n
+  read -r a o n <<<"$1"
+  printf '%s approve, %s object (%s ballot(s) cast); approvals minus objections must reach %s' "$a" "$o" "$n" "${votes:-?}"
 }
 tries=60
 i=0
@@ -227,12 +256,12 @@ while [ "$i" -lt "$tries" ]; do
           now=$(ballots "$commit")
           if [ -n "$now" ] && [ "$now" != "$tally" ]; then
             tally=$now
-            echo "votes           : ${now% *} approve, ${now#* } reject, ${votes:-?} required"
+            echo "votes           : $(tally_text "$now")"
           fi
           # Only a successful read says there are no votes: an empty tally
           # means every read so far failed, and that is reported as such.
           if [ -z "$quiet_warned" ] && [ $((SECONDS - held_at)) -ge 300 ]; then
-            if [ "$tally" = "0 0" ]; then
+            if [ -n "$tally" ] && [ "${tally##* }" = 0 ]; then
               quiet_warned=1
               echo "  no vote on $commit after 5 minutes. If you approved, it went to another" >&2
               echo "  commit: the page you approve on must show this id in its header." >&2
@@ -251,7 +280,7 @@ done
 if [ -n "$held" ] && [ "$st_commit" = "$commit" ] && [ "$st_ok" != "true" ] \
     && case "$st_msg" in "awaiting voter approval"*) true ;; *) false ;; esac; then
   if [ -n "$tally" ]; then
-    echo "still held after 30 minutes: $commit has ${tally% *} approve, ${tally#* } reject, ${votes:-?} required." >&2
+    echo "still held after 30 minutes: $commit has $(tally_text "$tally")." >&2
   else
     echo "still held after 30 minutes: $commit needs ${votes:-?} vote(s); its votes could not be read." >&2
   fi
@@ -261,8 +290,49 @@ fi
 if [ "$st_commit" != "$commit" ] || [ "$st_ok" != "true" ]; then
   echo "timed out waiting for the deploy of $commit; last status: '${st_msg:-none}' for '${st_commit:-none}'" >&2; exit 1
 fi
-echo "installed       : $st_msg"
+echo "installed       : ${st_msg%%; app record *}"
 echo "wasm on chain   : $(printf '%s' "$d" | jget status.wasm_sha256)"
+
+unrecorded=""
+if [ "$governed" = true ]; then
+  say "app record"
+  # The status goes ok when the module is installed; the record of the
+  # install is published after that, and its outcome is appended to the
+  # same status: "; app record tx 0x..." or "; app record failed: ...".
+  # Neither within two minutes means another deploy has replaced this
+  # status, or the network has no registry set (a local replica may not).
+  j=0
+  while :; do
+    case "$st_msg" in *"; app record "*) break ;; esac
+    [ "$j" -lt 60 ] || break
+    j=$((j + 1))
+    sleep 2
+    d=$(api "$repo/deploys" 2>/dev/null || echo '{}')
+    [ "$(printf '%s' "$d" | jget status.commit)" = "$commit" ] || break
+    st_msg=$(printf '%s' "$d" | jget status.message)
+  done
+  note=${st_msg#*; app record }
+  case "$st_msg" in
+    *"; app record tx "*)
+      tx=${note#tx }
+      printf '%-16s: tx %s\n' "$repo#app" "${tx%%;*}"
+      echo "                  broadcast, not yet mined: the record exists once Sepolia includes it" ;;
+    *"; app record failed: "*)
+      unrecorded=1
+      echo "NOT RECORDED: $repo#app was not written: ${note#failed: }" >&2
+      echo "  $app runs the new module, and $repo#app still names the one before it, so the" >&2
+      echo "  ballot page shows RED (poll-record) until the record is written. The install stays." >&2
+      echo "  To write the record:" >&2
+      echo "    1. fund the gas balance in ic-git of the wallet that pays for '$repo' (in the console," >&2
+      echo "       or icrc2_approve ic-git on the gas ledger, then deposit_gas). The error above says" >&2
+      echo "       how much one record may cost." >&2
+      echo "    2. deploy_now(\"$repo\") (the console's deploy-now): it installs the approved commit" >&2
+      echo "       again, the same module as an upgrade, and writes the record. It is charged as a deploy." >&2 ;;
+    *)
+      echo "no outcome for $repo#app after two minutes (last status: '${st_msg:-none}');" >&2
+      echo "  read /api/$repo/deploys: its message ends with the record's tx, or why it failed." >&2 ;;
+  esac
+fi
 
 say "site"
 served=$(curl -sS -A ic-vote-push -D - -o /dev/null "$origin/site/$repo/" 2>/dev/null | sed -n 's/^x-ic-git-commit: *//Ip' | tr -d '\r' || true)
@@ -277,3 +347,11 @@ echo "ballot page : $origin/site/$repo/"
 echo "poll        : $app"
 echo "commit      : $commit"
 echo "app.wasm    : $wasm_sha"
+echo ""
+echo "Next: \"publish site record to the EVM registry\" in the console (evm_registry_publish_site),"
+echo "so that $repo#site names $commit. Its gas also comes from the payer's gas balance."
+if [ -n "$unrecorded" ]; then
+  echo "" >&2
+  echo "FAILED: installed but not recorded; see NOT RECORDED above." >&2
+  exit 1
+fi
