@@ -53,7 +53,8 @@ into one `app.js`, inlines `style.css` into `index.html` as a `<style>`,
 and puts an `integrity` hash on the one file `index.html` still loads, so
 the page's hash covers every byte it runs. The script then
 commits `dist/` on top of the repo's tip, pushes it signed, and watches
-`/api/NAME/deploys` until the install reports.
+`/api/NAME/deploys` until the install reports, and then until ic-git
+reports the install's record, `NAME#app`.
 
 Every push carries a git push certificate signed with the SSH key
 (`--signing-key`, default `~/.ssh/id_ed25519.pub`; ic-git accepts only
@@ -71,6 +72,14 @@ The ballot page is then at `/site/NAME/` on ic-git, and the poll canister
 is the repo's app canister. Last, "publish site record to the EVM
 registry" in the console attests the served page on chain as `NAME#site`;
 with votes required, that is the approved page.
+
+Both records are Sepolia transactions, and ic-git charges their gas to
+the gas balance of the wallet that pays for the repo, held in
+ckSepoliaETH and funded with `deposit_gas` (ic-git docs/EVM_GAS.md). Fund
+it before pushing. With too little, the install still happens and
+`NAME#app` is not written, and the page shows RED until it is: the
+script says so and fails. `deploy_now` then installs the same module
+again and writes the record.
 
 ## Reporting
 
