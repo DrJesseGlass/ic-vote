@@ -90,22 +90,24 @@ export const config = {
   /// code, read from the IC's certificates, and the record ic-git publishes
   /// when it does (site/lib/verifier.js, section 4).
   ///
-  /// `governor` governs ic-git (icGitCanisterId): egbya since ic-git's
-  /// handover of 2026-11-29 (ic-git docs/GOVERNOR.md, "The handover of
-  /// 2026-11-29"), whose module refuses unsigned changes at ingress; 7kkwl,
-  /// its predecessor, gave ic-git up then. It records what ic-git runs as
+  /// `governor` governs ic-git (icGitCanisterId): kdnwp since ic-git's
+  /// handover of 2026-12-09 (ic-git docs/GOVERNOR.md, "The handover of
+  /// 2026-12-09"), running ic-governor 0.2.0 from ic-git v0.3.26, which
+  /// refuses a read sent as an update and caps each sender's and each
+  /// proposer's load. egbya (from 2026-11-29) and 7kkwl (from 2026-10-14)
+  /// governed it before, and gave it up. It records what ic-git runs as
   /// `ic-git#canister`.
   governor: {
-    id: "egbya-oiaaa-aaaab-ahgaq-cai",
-    module: "b404b94e83ba24198e9e0ee6aeee078181017bff7d94c743dcdaa972f1568a7d",
+    id: "kdnwp-tqaaa-aaaab-ahhaa-cai",
+    module: "a5e48260dc55535a076ea805e0e78cc6a1a35ddb58706ffe99422bc4ff70367c",
   },
 
-  /// `siteGovernor` governs the git canister (siteCanisterId): eba6u since
-  /// the same handover (3hps4 before it, from the split). It records what
-  /// the git canister runs as `ic-git#git`.
+  /// `siteGovernor` governs the git canister (siteCanisterId): b53er since
+  /// the same handover (eba6u from 2026-11-29, and 3hps4 from the split,
+  /// before it). It records what the git canister runs as `ic-git#git`.
   siteGovernor: {
-    id: "eba6u-dqaaa-aaaab-ahgaa-cai",
-    module: "b404b94e83ba24198e9e0ee6aeee078181017bff7d94c743dcdaa972f1568a7d",
+    id: "b53er-iyaaa-aaaab-ahg7q-cai",
+    module: "a5e48260dc55535a076ea805e0e78cc6a1a35ddb58706ffe99422bc4ff70367c",
   },
 };
 

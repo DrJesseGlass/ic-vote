@@ -297,8 +297,8 @@ group("verdict rules", () => {
   // git canister that serves the page. The governors run one module.
   const IC_GIT = "umobs-yiaaa-aaaab-agyrq-cai";
   const SITE = "34koz-jyaaa-aaaab-ahejq-cai";
-  const GOVERNOR = { id: "egbya-oiaaa-aaaab-ahgaq-cai", module: "e".repeat(64) };
-  const SITE_GOVERNOR = { id: "eba6u-dqaaa-aaaab-ahgaa-cai", module: "e".repeat(64) };
+  const GOVERNOR = { id: "kdnwp-tqaaa-aaaab-ahhaa-cai", module: "e".repeat(64) };
+  const SITE_GOVERNOR = { id: "b53er-iyaaa-aaaab-ahg7q-cai", module: "e".repeat(64) };
   const pin = {
     repo: "ic-vote",
     commit: "a".repeat(40),
