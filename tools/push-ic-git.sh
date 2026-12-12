@@ -6,6 +6,7 @@
 #
 #   tools/push-ic-git.sh --repo NAME [--signing-key PATH] [--git-canister ID]
 #                        [--ic-git ID] [--network ic|local] [--port N]
+#                        [--out DIR]
 #
 # ic-git is two canisters since its split (ic-git docs/CANISTER_SPLIT.md):
 # ic-git itself answers /api (the repo, its deploys, its votes), and its git
@@ -37,7 +38,7 @@
 #   2. /api/NAME/deploys must say app.wasm deploys into that canister;
 #      otherwise the push would land and install nothing, silently.
 #   3. The signing key must be an ssh-ed25519 public key.
-#   4. tools/stage-ic-git.sh produces dist/.
+#   4. tools/stage-ic-git.sh produces dist/ (or --out DIR).
 #   5. dist/ is committed on top of the repo's current tip. Only when that
 #      makes a new commit are the token (and, while signing, the key's
 #      passphrase) asked for, and it is pushed signed. ic-git refuses
@@ -46,7 +47,9 @@
 #      run goes straight to watching, which is how to resume a wait.
 #   6. /api/NAME/deploys is polled until the deploy of that commit reports,
 #      and /site/NAME/ is checked to be serving it, and on mainnet the
-#      page's own origin too (site/config.js HOME). When the repo requires
+#      page's own origin too (site/config.js HOME): at a site host, once
+#      the git canister has copied the commit there, which it does on a
+#      timer after the site serves it. When the repo requires
 #      votes, the deploy is held until a voter approves the commit; the
 #      script says which commit, reports each vote cast on it from
 #      /api/NAME/votes/COMMIT, and warns if none has arrived after five
@@ -78,11 +81,12 @@ while [ $# -gt 0 ]; do
     --ic-git)       ic_git=$2; shift 2 ;;
     --network)      network=$2; shift 2 ;;
     --port)         port=$2; shift 2 ;;
+    --out)          out=$2; shift 2 ;;
     -h|--help)      awk 'NR > 1 && !/^#/ { exit } NR > 1' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
-[ -n "$repo" ] || { echo "usage: tools/push-ic-git.sh --repo NAME [--signing-key PATH] [--git-canister ID] [--ic-git ID] [--network ic|local] [--port N]" >&2; exit 2; }
+[ -n "$repo" ] || { echo "usage: tools/push-ic-git.sh --repo NAME [--signing-key PATH] [--git-canister ID] [--ic-git ID] [--network ic|local] [--port N] [--out DIR]" >&2; exit 2; }
 case "$network" in
   ic)    git_id=${git_id:-34koz-jyaaa-aaaab-ahejq-cai}; ic_git=${ic_git:-umobs-yiaaa-aaaab-agyrq-cai}
          origin="https://$git_id.raw.icp0.io"; api_origin="https://$ic_git.raw.icp0.io" ;;
@@ -344,18 +348,50 @@ else
 fi
 
 # The page runs at its own origin; at /site/ it only links there. HOME is
-# read from the source, which is what was staged.
+# read from the source, which is what was staged. A site host (config.js,
+# siteHostOf) serves a commit once the git canister has copied it and the
+# host has certified it, on a timer after the site serves it: it is waited
+# for, and its /.well-known/ic-git-site must name this repo and this git
+# canister. A custom domain serves what /site/ serves at once.
 ballot="$origin/site/$repo/"
 if [ "$network" = ic ]; then
   home=$(node -e 'import(process.argv[1]).then((m) => process.stdout.write(m.HOME))' "file://$PWD/site/config.js")
-  at_home=$(curl -sS -A ic-vote-push -D - -o /dev/null "$home/" 2>/dev/null | sed -n 's/^x-ic-git-commit: *//Ip' | tr -d '\r' || true)
+  home_host=$(node -e 'import(process.argv[1]).then((m) => process.stdout.write(m.siteHostOf() ?? ""))' "file://$PWD/site/config.js")
+  served_at() { curl -sS -A ic-vote-push -D - -o /dev/null "$1" 2>/dev/null | sed -n 's/^x-ic-git-commit: *//Ip' | tr -d '\r' || true; }
+  at_home=$(served_at "$home/")
+  if [ -n "$home_host" ] && [ "$at_home" != "$commit" ] && [ "$served" = "$commit" ]; then
+    echo "site host       : $home_host, waiting for the copy of $commit (up to 5 minutes)"
+    k=0
+    while [ "$at_home" != "$commit" ] && [ "$k" -lt 60 ]; do
+      k=$((k + 1)); sleep 5
+      at_home=$(served_at "$home/")
+    done
+  fi
   if [ "$at_home" = "$commit" ]; then
     echo "at home         : $home/  (commit $commit)"
     ballot="$home/"
+    if [ -n "$home_host" ]; then
+      says=$(curl -sS -f -A ic-vote-push "$home/.well-known/ic-git-site" 2>/dev/null \
+        | node -e 'let d; try { d = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch { process.exit(0); }
+          process.stdout.write([d.repo, d.commit, d.git_canister].join(" "));' || true)
+      if [ "$says" = "$repo $commit $git_id" ]; then
+        echo "                  a site host of $repo, copied by $git_id (/.well-known/ic-git-site)"
+      else
+        echo "NOT THIS SITE'S HOST: $home/.well-known/ic-git-site says '${says:-nothing}', not '$repo $commit $git_id'." >&2
+        echo "  HOME in site/config.js names another canister than this repo's site host; get_site_host(\"$repo\") names it." >&2
+        ballot="$home/ (not this repo's site host)"
+      fi
+    fi
   else
     echo "NOT AT HOME: $home/ ${at_home:+serves $at_home}${at_home:-does not answer as this site}. Voters are sent there from /site/$repo/." >&2
-    echo "  Its DNS, set_site_domains(\"$repo\", ...) and its registration with the boundary nodes are in" >&2
-    echo "  ic-git docs/TENANCY.md, \"Custom domains\"; README, \"Its own origin\"." >&2
+    if [ -n "$home_host" ]; then
+      echo "  It is a site host ($home_host). set_site_host(\"$repo\", true), beside the site's domains in the console," >&2
+      echo "  turns one on and names it; HOME must be that canister. get_site_host(\"$repo\") on the git canister says" >&2
+      echo "  which commit it serves and any error of its copy (ic-git docs/TENANCY.md, \"Site hosts\")." >&2
+    else
+      echo "  Its DNS, set_site_domains(\"$repo\", ...) and its registration with the boundary nodes are in" >&2
+      echo "  ic-git docs/TENANCY.md, \"Custom domains\"; README, \"Its own origin\"." >&2
+    fi
     ballot="$home/ (not answering yet)"
   fi
 fi

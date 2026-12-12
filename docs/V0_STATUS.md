@@ -332,7 +332,9 @@ than publish boards its own verifiers would reject.
     notice;
   - the domain's DNS is a trust row (THREAT_MODEL.md T8).
 
-  All three are ROADMAP.md, dependencies on ic-git, item 5.
+  All three are ROADMAP.md, dependencies on ic-git, item 5. A site host
+  (README, "Its next origin: a site host"), which `HOME` can now be, ends
+  the first and the last; the loader still runs `/site/ic-vote/`.
 - CI (`.github/workflows/ci.yml`) runs the offline half of `tools/check.sh`
   and the dependency gate (`deny.toml`) on every pull request. The live half
   is still run by hand, and the workflow lists the offline steps itself

@@ -378,12 +378,33 @@ What V0 needs from ic-git, and where each stands:
    at `https://vote.jesse.glass/`, a custom domain set up by hand (README,
    "Its own origin"), and at `/site/ic-vote/`, where every ic-git site
    shares the origin and ic-git #249 sandboxes pages, it only links there.
-   It costs a trust row (THREAT_MODEL.md T8: the zone's controller) and,
-   for now, the extensions' check. On ic-git's side: stage B, a hostname
-   from its name service, scoped under a handle and bound by a canister's
-   record rather than a DNS zone. That moves the origin, so it waits for a
-   time with no election open. And a way for the extensions to check a
-   tenant's domain (today the core pins only the console's).
+   It costs a trust row (THREAT_MODEL.md T8: the zone's controller) and
+   the extensions' check, since ic-git's core pins only its console's
+   domain. The successor is a site host, a canister of this site's own at
+   `https://<id>.icp0.io` (ic-git docs/TENANCY.md, "Site hosts"), which
+   needs no DNS and which ic-git's extensions check from 0.5.0; it
+   replaces the name-service hostname planned before. In three steps:
+   1. *This repo, 2026-12-11:* `HOME` can be a site host's origin
+      (site/config.js, `siteHostOf`; every rule tested under both kinds of
+      home), the push script waits for the host's copy and checks its
+      `/.well-known/ic-git-site`, and tools/site-host-local.sh rehearses
+      the page at a site host on a local replica. Rehearsed against ic-git
+      20f52b6: at the host the page ran, kept its key across loads, read
+      each canister's certified state, and found its own bytes the pinned
+      ones.
+   2. *ic-git:* the git canister release that carries site hosts (legs 1
+      to 3 of its docs/LARGE_SITES.md), then extensions 0.5.0 (leg 4).
+   3. *Both:* `set_site_host("ic-vote", true)`, `HOME` set to the id it
+      names, a push, and the page loaded there with the extensions. That
+      moves the origin, so it waits for a time with no election open; the
+      domain is dropped after. T8 goes with it.
+   Not yet in the page's own verdict: at a site host the page's bytes come
+   from the host, and the verdict reads the git canister, which alone
+   controls the host and installs there only the module it carries, so the
+   pin on the git canister's module bounds what the host runs. The host
+   itself is not read: a check that its only controller is the git canister
+   (as ic-git's core does, `readSiteHost`, from core 1.2.0) would make that
+   a fact of each load rather than of the move.
 
 Items 4 and 5 are what remain on ic-git's side. One gap is this repo's: the
 election's own `certified_head` certificate (check G) is still taken apart
