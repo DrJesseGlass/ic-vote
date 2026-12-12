@@ -125,11 +125,38 @@ pages only at the hosts and domains ic-git's core pins. That is its own
 console's domain, not this one, so they load the page at `HOME`
 unchecked. Its responses are still certified by the git canister and
 verified by the IC's gateway. ic-git's loader fetches the page at
-`/site/ic-vote/`, so what it runs is the notice. A later hostname from
-ic-git's name service, scoped under a handle rather than a flat name
-anyone can buy, is the planned successor (ROADMAP.md). Moving to it
-changes the origin, and keys kept in browsers do not follow, so the move
-is made while no election is open.
+`/site/ic-vote/`, so what it runs is the notice.
+
+### Its next origin: a site host
+
+ic-git can serve a site from a canister of its own, a site host, at
+`https://<id>.icp0.io/` (ic-git docs/TENANCY.md, "Site hosts"). The git
+canister makes it, is its only controller, and copies each commit the
+site serves to it. Its origin is the canister's id, so there is no DNS
+for anyone to repoint (THREAT_MODEL.md T8 goes), and ic-git's extensions
+check a page there from 0.5.0. `HOME` can be one: the page runs at `HOME`
+and is sent there from every other gateway name, the host's own
+`<id>.raw.icp0.io` and `<id>.icp1.io` among them, each an origin of its
+own (`movedTo`, `siteHostOf` in `site/config.js`).
+
+The move, once ic-git's git canister release with site hosts is on
+mainnet (ROADMAP.md, item 5), while no election is open, since keys kept
+in browsers at the old origin do not follow:
+
+1. `set_site_host("ic-vote", true)` on ic-git, beside the site's domains
+   in the console, from the repo's owner or an operator. The answer names
+   the canister. It charges 1.5 trillion cycles to the owner's balance.
+2. `HOME` in `site/config.js` set to `https://<that id>.icp0.io`, then a
+   push. `tools/push-ic-git.sh` waits for the git canister to copy the
+   commit to the host, and checks that the host's
+   `/.well-known/ic-git-site` names this repo and the git canister.
+3. The domain dropped: `set_site_domains("ic-vote", vec {})`, its four
+   records, and `DELETE` of its registration.
+
+To rehearse it on this machine, `tools/site-host-local.sh --keep` builds
+ic-git from a checkout beside this one, runs it on a throwaway replica,
+pushes, turns on the site host, checks what the page needs there, and
+prints the page's address at the host to open in a browser.
 
 ## Reporting
 

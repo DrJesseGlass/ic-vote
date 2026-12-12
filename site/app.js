@@ -40,9 +40,10 @@ const state = {
 
 async function boot() {
   // First, before anything reads or writes the browser's storage: at an IC
-  // gateway host that storage is shared with every site ic-git serves (or,
-  // sandboxed, throws), so the page there keeps no key and checks nothing.
-  // It says where it lives instead (config.js, HOME).
+  // gateway host other than HOME that storage is shared with every site
+  // ic-git serves (or, sandboxed, throws), or is not the storage at HOME, so
+  // the page there keeps no key and checks nothing. It says where it lives
+  // instead (config.js, HOME).
   const home = movedTo(pageURL());
   if (home) {
     showMoved(home);
@@ -91,8 +92,8 @@ function showMoved(home) {
   $("moved-detail").replaceChildren(
     "The ballot page is at ",
     el("a", { href: home, textContent: home }),
-    ". This address is shared by every site ic-git serves, so the page keeps " +
-      "no voting key here and checks nothing. Open the link, and bookmark it."
+    ". It keeps your voting key at that address and no other, so here it " +
+      "keeps none and checks nothing. Open the link, and bookmark it."
   );
 }
 

@@ -21,7 +21,7 @@ able to, and any change that adds a row is a design regression.
 | T5 | The HTTP gateway | For *non-verifying users*: delivers the bundle and can lie about it. For **everyone**: sees the source IP and timing of every request, including ballot submissions (2.7) | Integrity: yes, per-user, by running the verifier. Metadata: no |
 | T6 | The election administrator, for *availability* only | Can stop or delay an election | Partially (open bulletin board makes censorship evident) |
 | T7 | The controllers of the poll and site canisters, *bounded by the pin* | A controller can upgrade a canister, replacing the code that counts ballots or the page that collects them | Not removable, but contained: the election pins both module hashes for the window (see 2.5), so a mid-window change is a RED verdict rather than a silent one |
-| T8 | Whoever controls the DNS of the page's own hostname (`HOME` in site/config.js, `vote.jesse.glass`) | Can point the name at a server of their own, which then has the page's origin: it reads the voting key each voter's browser keeps there, and serves a page that says whatever it likes to a voter who does not verify independently (2.8) | Not while the key is kept in the browser at an origin a DNS name defines. A hostname from ic-git's name service moves this from a DNS zone to a canister's record (ROADMAP.md) |
+| T8 | Whoever controls the DNS of the page's own hostname (`HOME` in site/config.js, `vote.jesse.glass`) | Can point the name at a server of their own, which then has the page's origin: it reads the voting key each voter's browser keeps there, and serves a page that says whatever it likes to a voter who does not verify independently (2.8) | Not while the key is kept in the browser at an origin a DNS name defines. A site host removes the row: its origin, `<id>.icp0.io`, is the canister's id, bound to the canister by the IC's certification with no DNS in between. `HOME` can be one (site/config.js); the move is ROADMAP.md, item 5 |
 
 Deliberately **not** on the list, and this is the point of the project:
 
@@ -251,11 +251,21 @@ independent check. ic-git's extensions do not yet check the page at
 ic-git's loader runs the page from `/site/`, so what it shows is the
 notice. Both are ic-git's to extend. The page's own verdict is computed
 by the page, so a substituted page can fake it (2.1 holds only for the
-reviewed page). The planned successor is a hostname from ic-git's name
-service, scoped under a handle rather than a flat name anyone can buy,
-whose binding is a canister's record rather than a zone's. Moving to it
+reviewed page).
+
+*Successor:* a site host, which removes T8. It is a canister ic-git's git
+canister makes for this site alone and is the only controller of, at
+`https://<id>.icp0.io` (ic-git docs/TENANCY.md, "Site hosts"). The name
+is the canister's id, so there is no zone to repoint: the name reaches
+that canister or nothing, and what it serves is certified by it and
+checked by the IC's gateway. ic-git's extensions check a page there from
+0.5.0, as they check a pinned domain (ic-git docs/EXTENSION.md, "Site
+hosts"). `HOME` can be one (site/config.js, `siteHostOf`): the page runs
+there, and is sent there from every other gateway name, the host's own
+raw and other names among them, each an origin of its own;
+tools/test-site-lib.mjs runs every rule under both kinds of home. Moving
 changes the origin, and keys kept in browsers do not follow, so it is
-done while no election is open.
+done while no election is open (ROADMAP.md, item 5).
 
 ## 3. Coercion resistance, stated honestly
 

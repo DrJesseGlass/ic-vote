@@ -37,7 +37,7 @@ import * as candid from "../site/lib/candid.js";
 import { Agent, Ed25519Identity, requestId } from "../site/lib/agent.js";
 import { certifiedData, parseCertificate, hashTree } from "../site/lib/certificate.js";
 import * as eh from "../site/lib/election-hash.js";
-import { HOME, config, configFromURL, hostFor, isLocal, movedTo, pageURL } from "../site/config.js";
+import { HOME, config, configFromURL, hostFor, isLocal, movedTo, pageURL, siteHostOf } from "../site/config.js";
 import { computeVerdict, GREEN, YELLOW, RED, BAD } from "../site/lib/verifier.js";
 import { canisterState, localRootKey } from "../site/lib/provenance.js";
 import { Verifier } from "../site/lib/ic-git-core.js";
@@ -601,45 +601,80 @@ group("page host (config.js)", () => {
   });
 });
 
-group("the page's own origin (config.js HOME)", () => {
-  const u = new URL(HOME);
-  check("HOME is an origin, exactly", u.origin, HOME);
-  check("...over https", u.protocol, "https:");
-  check("served from HOME: mainnet", hostFor(`${HOME}/`), "https://icp-api.io");
-  check("any path at HOME: mainnet", hostFor(`${HOME}/index.html?x=1#y`), "https://icp-api.io");
-  // Matched by origin: anything else that merely looks like it is someone
-  // else's, and gets the replica, which is not there.
-  const host = u.host;
-  for (const other of [`https://${host}.evil.example/`, `https://x.${host}/`, `https://evil${host}/`, `http://${host}/`, `https://${host}:8443/`]) {
-    check(`not HOME: ${other}`, hostFor(other), "http://127.0.0.1:4943");
-  }
-  // At a gateway host every site ic-git serves shares the origin: the page
-  // there says where it lives and touches nothing.
-  for (const g of [
-    "https://34koz-jyaaa-aaaab-ahejq-cai.raw.icp0.io/site/ic-vote/",
-    "https://34koz-jyaaa-aaaab-ahejq-cai.icp0.io/site/ic-vote/",
-    "https://x--34koz-jyaaa-aaaab-ahejq-cai.icp0.io/site/ic-vote/",
-    "https://34koz-jyaaa-aaaab-ahejq-cai.ic0.app/site/ic-vote/",
-    "https://34koz-jyaaa-aaaab-ahejq-cai.icp1.io/site/ic-vote/",
-    "https://34koz-jyaaa-aaaab-ahejq-cai.icp.net/site/ic-vote/",
-    "https://icp0.io/",
-  ]) {
-    check(`at a gateway, sent home: ${g}`, movedTo(g), `${HOME}/`);
-  }
-  for (const stay of [`${HOME}/`, `${HOME}/index.html`, "http://34koz.raw.localhost:4943/site/ic-vote/", "http://localhost:8080/",
-    "https://evilicp0.io/", "https://icp0.io.evil.example/", "file:///Users/someone/loader.html", "", null]) {
-    check(`not a gateway, runs: ${stay}`, movedTo(stay), null);
-  }
-  // Under the loader the base decides: ic-git's loader fetches the page at
-  // the git canister's /site/ URL, a gateway host, so what it runs is the
-  // notice.
-  withPage("file:///Users/someone/loader.html?repo=ic-vote", "https://34koz-jyaaa-aaaab-ahejq-cai.raw.icp0.io/site/ic-vote/", () => {
-    check("under the loader, a page based at /site/ic-vote/ is sent home", movedTo(pageURL()), `${HOME}/`);
+// The page's home is one of two kinds (config.js HOME): a custom domain at
+// which the git canister serves the site, or a site host, `<id>.icp0.io`,
+// itself at a gateway host. HOME is whichever this bundle names; every rule
+// runs under both kinds, the other made up, so that moving HOME from one to
+// the other changes a constant and nothing that was not tested.
+const OTHER_HOME = siteHostOf(HOME) ? "https://vote.example.org" : "https://bkyz2-fmaaa-aaaaa-qaaaq-cai.icp0.io";
+const HOMES = [HOME, OTHER_HOME];
+const SHARED = [
+  "https://34koz-jyaaa-aaaab-ahejq-cai.raw.icp0.io/site/ic-vote/",
+  "https://34koz-jyaaa-aaaab-ahejq-cai.icp0.io/site/ic-vote/",
+  "https://x--34koz-jyaaa-aaaab-ahejq-cai.icp0.io/site/ic-vote/",
+  "https://34koz-jyaaa-aaaab-ahejq-cai.ic0.app/site/ic-vote/",
+  "https://34koz-jyaaa-aaaab-ahejq-cai.icp1.io/site/ic-vote/",
+  "https://34koz-jyaaa-aaaab-ahejq-cai.icp.net/site/ic-vote/",
+  "https://icp0.io/",
+];
+
+for (const home of HOMES) {
+  const id = siteHostOf(home);
+  group(`the page's own origin, ${home}: ${id ? "a site host" : "a custom domain"}${home === HOME ? " (HOME)" : ""}`, () => {
+    const u = new URL(home);
+    check("an origin, exactly", u.origin, home);
+    check("...over https", u.protocol, "https:");
+    check("served from it: mainnet", hostFor(`${home}/`, home), "https://icp-api.io");
+    check("any path there: mainnet", hostFor(`${home}/index.html?x=1#y`, home), "https://icp-api.io");
+    check("the page runs there", movedTo(`${home}/`, home), null);
+    check("...at any path", movedTo(`${home}/index.html?x=1#y`, home), null);
+    // At the git canister's shared host every site ic-git serves shares the
+    // origin: the page there says where it lives and touches nothing.
+    for (const g of SHARED) check(`at the shared host, sent home: ${g}`, movedTo(g, home), `${home}/`);
+    for (const stay of ["http://34koz.raw.localhost:4943/site/ic-vote/", "http://localhost:8080/", "https://evilicp0.io/",
+      "https://icp0.io.evil.example/", "file:///Users/someone/loader.html", "", null]) {
+      check(`not a gateway, runs: ${stay}`, movedTo(stay, home), null);
+    }
+    // Matched by origin: a name that merely starts or ends like home's is
+    // someone else's, with the rule its own host has and not home's.
+    const host = u.host;
+    check(`not home: https://${host}.evil.example/`, [hostFor(`https://${host}.evil.example/`, home), movedTo(`https://${host}.evil.example/`, home)], ["http://127.0.0.1:4943", null]);
+    const near = [`https://x.${host}/`, `https://evil${host}/`, `http://${host}/`, `https://${host}:8443/`];
+    if (id) {
+      // A site host is served under every gateway name, raw or not, with or
+      // without a prefix: each an origin other than home, so sent there.
+      for (const other of [`https://${id}.raw.icp0.io/`, `https://${id}.ic0.app/`, `https://${id}.icp1.io/`, `https://${id}.icp.net/`, `https://x--${id}.icp0.io/`]) {
+        check(`another name of the site host, sent home: ${other}`, movedTo(other, home), `${home}/`);
+      }
+      for (const other of near) check(`not home, at a gateway, sent home: ${other}`, movedTo(other, home), `${home}/`);
+      check("siteHostOf names the canister", id, u.hostname.slice(0, -".icp0.io".length));
+    } else {
+      for (const other of near) check(`not home: ${other}`, [hostFor(other, home), movedTo(other, home)], ["http://127.0.0.1:4943", null]);
+      check("siteHostOf: a domain is not a site host", id, null);
+    }
+    // Under the loader the base decides: ic-git's loader fetches the page at
+    // the git canister's /site/ URL, a gateway host, so what it runs is the
+    // notice.
+    withPage("file:///Users/someone/loader.html?repo=ic-vote", "https://34koz-jyaaa-aaaab-ahejq-cai.raw.icp0.io/site/ic-vote/", () => {
+      check("under the loader, a page based at /site/ic-vote/ is sent home", movedTo(pageURL(), home), `${home}/`);
+    });
+    withPage("file:///Users/someone/loader.html?repo=ic-vote", `${home}/`, () => {
+      check("under the loader, a page based at home runs", movedTo(pageURL(), home), null);
+      check("...against mainnet", hostFor(pageURL(), home), "https://icp-api.io");
+    });
   });
-  withPage("file:///Users/someone/loader.html?repo=ic-vote", `${HOME}/`, () => {
-    check("under the loader, a page based at HOME runs", movedTo(pageURL()), null);
-    check("...against mainnet", hostFor(pageURL()), "https://icp-api.io");
-  });
+}
+
+group("what is a site host's origin (config.js siteHostOf)", () => {
+  const id = "bkyz2-fmaaa-aaaaa-qaaaq-cai";
+  check("https://<id>.icp0.io", siteHostOf(`https://${id}.icp0.io`), id);
+  check("HOME by default", siteHostOf(), siteHostOf(HOME));
+  for (const not of [`https://${id}.icp0.io/`, `https://${id}.icp0.io/site/`, `http://${id}.icp0.io`, `https://${id}.icp0.io:8443`,
+    `https://${id}.raw.icp0.io`, `https://x--${id}.icp0.io`, `https://x.${id}.icp0.io`, `https://${id}.ic0.app`, `https://${id}.icp1.io`,
+    `https://${id}.icp0.io.evil.example`, "https://www.icp0.io", "https://icp0.io", "https://bkyz2-fmaaa.icp0.io", "https://vote.jesse.glass",
+    `https://${id.toUpperCase()}.ICP0.IO`, "", null]) {
+    check(`not one: ${not}`, siteHostOf(not), null);
+  }
 });
 
 group("development overrides only on a local page (config.js)", () => {
@@ -811,9 +846,13 @@ await group("staged site (tools/stage-site.mjs)", async () => {
     // Boot the linked page as a browser at `baseURI` would, with a DOM that
     // records what is shown, and a localStorage and fetch that record every
     // touch (and refuse it, as a sandboxed page's storage does). At a gateway
-    // host the page must show where it lives and touch neither. At HOME it
-    // must go on to storage, which shows the recorders see what they should.
-    const bootAt = async (baseURI) => {
+    // host other than home the page must show where it lives and touch
+    // neither. At home it must go on to storage, which shows the recorders
+    // see what they should. `home` is HOME, or the other kind of home (see
+    // OTHER_HOME), put in the linked file's one HOME line in its place.
+    const homeLine = `const HOME = ${JSON.stringify(HOME)};`;
+    check("the linked file states HOME on one line", linked.toString().split(homeLine).length, 2);
+    const bootAt = async (baseURI, home = HOME) => {
       const touched = [];
       const nodes = new Map();
       const node = (tag) => {
@@ -854,7 +893,8 @@ await group("staged site (tools/stage-site.mjs)", async () => {
       try {
         // In a block: the evaluation above declared the file's top-level
         // names in this context already.
-        const body = linked.toString().split("const __modules = new Map();").join("const __modules = globalThis.__icVoteLinked;");
+        const body = linked.toString().split("const __modules = new Map();").join("const __modules = globalThis.__icVoteLinked;")
+          .split(homeLine).join(`const HOME = ${JSON.stringify(home)};`);
         runInThisContext(`{\n${body}\n}`, { filename: "linked-app.js" });
         await new Promise((r) => setTimeout(r, 50));
       } finally {
@@ -866,14 +906,20 @@ await group("staged site (tools/stage-site.mjs)", async () => {
       }
       return { nodes, touched };
     };
-    const shared = await bootAt("https://34koz-jyaaa-aaaab-ahejq-cai.raw.icp0.io/site/ic-vote/");
-    check("at a gateway host the page touches no storage and fetches nothing", shared.touched, []);
-    check("...shows where it lives", shared.nodes.get("moved")?.classes.has("hidden"), false);
-    check("...linking HOME", shared.nodes.get("moved-detail")?.kids.find((k) => k?.tag === "a")?.href, `${HOME}/`);
-    check("...and no verdict", shared.nodes.get("verdict-panel")?.classes.has("hidden"), true);
-    const home = await bootAt(`${HOME}/`);
-    check("at HOME the page goes on to its stored key", home.touched.includes("localStorage.getItem"), true);
-    check("...and shows no notice", home.nodes.get("moved")?.classes.has("hidden") ?? true, true);
+    for (const home of HOMES) {
+      const id = siteHostOf(home);
+      const away = ["https://34koz-jyaaa-aaaab-ahejq-cai.raw.icp0.io/site/ic-vote/", ...(id ? [`https://${id}.raw.icp0.io/`] : [])];
+      for (const at of away) {
+        const moved = await bootAt(at, home);
+        check(`home ${home}, at ${at}: the page touches no storage and fetches nothing`, moved.touched, []);
+        check("...shows where it lives", moved.nodes.get("moved")?.classes.has("hidden"), false);
+        check("...linking home", moved.nodes.get("moved-detail")?.kids.find((k) => k?.tag === "a")?.href, `${home}/`);
+        check("...and no verdict", moved.nodes.get("verdict-panel")?.classes.has("hidden"), true);
+      }
+      const there = await bootAt(`${home}/`, home);
+      check(`at home ${home} the page goes on to its stored key`, there.touched.includes("localStorage.getItem"), true);
+      check("...and shows no notice", there.nodes.get("moved")?.classes.has("hidden") ?? true, true);
+    }
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
