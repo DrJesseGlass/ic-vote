@@ -37,9 +37,9 @@ import * as candid from "../site/lib/candid.js";
 import { Agent, Ed25519Identity, requestId } from "../site/lib/agent.js";
 import { certifiedData, parseCertificate, hashTree } from "../site/lib/certificate.js";
 import * as eh from "../site/lib/election-hash.js";
-import { HOME, config, configFromURL, hostFor, isLocal, movedTo, pageURL, siteHostOf } from "../site/config.js";
+import { HOME, config, configFromURL, hostFor, isLocal, movedTo, pageURL, servingHost, siteHostOf } from "../site/config.js";
 import { computeVerdict, GREEN, YELLOW, RED, BAD } from "../site/lib/verifier.js";
-import { canisterState, localRootKey } from "../site/lib/provenance.js";
+import { canisterState, localRootKey, siteHostState } from "../site/lib/provenance.js";
 import { Verifier } from "../site/lib/ic-git-core.js";
 
 /// The identity used for the administrative calls the live test needs
@@ -70,9 +70,18 @@ function check(label, actual, expected) {
   }
 }
 
+/// A group that throws is a failure, and the checks it never reached with it.
+/// Most groups are not awaited, so without the catch the throw is a rejection
+/// nobody holds, which the boot test below swallows for the page's sake: the
+/// run then ended "0 failed", exit 0, short of every check after the throw.
 async function group(name, fn) {
   console.log(`\n${name}`);
-  return await fn();
+  try {
+    return await fn();
+  } catch (e) {
+    failed++;
+    console.log(`  FAIL  ${name}: the group threw\n          ${e?.stack ?? e}`);
+  }
 }
 
 // --- hashing --------------------------------------------------------------
@@ -309,6 +318,7 @@ group("verdict rules", () => {
     registry_chain_id: 11155111,
     registry_address: "0x0000000000000000000000000000000000000001",
   };
+  const HOST = "jbylq-daaaa-aaaab-ahhla-cai";
   // A certified state as ic-git's core reports one it accepted.
   const certified = (moduleHash, controllers, extra = {}) =>
     ({ certified: true, moduleHash, controllers, stale: false, checks: [], ...extra });
@@ -327,9 +337,16 @@ group("verdict rules", () => {
     appRecord: { commit: "a".repeat(40), bundleHash: "7".repeat(64), updatedAt: 1n },
     canisterRecord: { commit: "d".repeat(40), bundleHash: "5".repeat(64), updatedAt: 1n },
     gitRecord: { commit: "f".repeat(40), bundleHash: "c".repeat(64), updatedAt: 1n },
+    // The site host the page came from, as the core's readSiteHost reports one.
+    siteHost: {
+      canister: HOST, siteHost: true, repo: "ic-vote", commit: "a".repeat(40), moduleHash: "2".repeat(64),
+      controllers: [SITE], stale: false, checks: [{ id: "H1", ok: true }, { id: "H2", ok: true }],
+    },
+    hostRecord: { commit: "f".repeat(40), bundleHash: "2".repeat(64), updatedAt: 1n },
     anchors: {
       icGit: IC_GIT,
       site: SITE,
+      host: HOST,
       registries: { 11155111: { address: pin.registry_address, rpc: "" } },
       governor: GOVERNOR,
       siteGovernor: SITE_GOVERNOR,
@@ -520,6 +537,36 @@ group("verdict rules", () => {
   check("the two canisters' records are not interchangeable",
     computeVerdict({ ...healthy, canisterRecord: healthy.gitRecord, gitRecord: healthy.canisterRecord }).verdict, YELLOW);
 
+  // The site host the page came from: held to being the git canister's, for
+  // this repo at the pinned commit, on every load.
+  const host = (change) => computeVerdict({ ...healthy, siteHost: { ...healthy.siteHost, ...change } });
+  const stateOf = (verdict, id) => verdict.checks.find((k) => k.id === id)?.state;
+  const hostIds = (verdict) => verdict.checks.filter((k) => k.id.startsWith("host-")).map((k) => k.id);
+  check("a site host is checked three ways", hostIds(computeVerdict(healthy)), ["host-governed", "host-site", "host-record"]);
+  for (const [whose, controllers] of [["a person", ["aaaaa-aa"]], ["a person beside the git canister", ["aaaaa-aa", SITE]], ["the git canister beside a person", [SITE, "aaaaa-aa"]], ["nobody", []], ["ic-git", [IC_GIT]]]) {
+    const v = host({ siteHost: false, controllers, repo: null, commit: null });
+    check(`a host controlled by ${whose} -> RED`, [v.verdict, v.ballot, stateOf(v, "host-governed")], [RED, "blocked", BAD]);
+  }
+  check("a host serving another repo -> RED", stateOf(host({ repo: "someone-else" }), "host-site"), BAD);
+  check("a host serving another commit -> RED", [host({ commit: "9".repeat(40) }).verdict, stateOf(host({ commit: "9".repeat(40) }), "host-site")], [RED, BAD]);
+  check("a host whose state was not certified -> YELLOW",
+    host({ siteHost: false, controllers: null, checks: [{ id: "H1", ok: false, detail: "its state could not be certified" }] }).verdict, YELLOW);
+  const mute = host({ siteHost: false, repo: null, commit: null, checks: [{ id: "H1", ok: true }, { id: "H2", ok: false, detail: "its answer carries no certificate" }] });
+  check("a host whose answer was refused -> YELLOW, saying why", [mute.verdict, detailOf(mute, "host-site")], [YELLOW, "its answer carries no certificate"]);
+  check("a stale host certificate -> YELLOW", host({ stale: true }).verdict, YELLOW);
+  check("a host read that failed -> YELLOW", computeVerdict({ ...healthy, siteHost: { error: "unreachable" } }).verdict, YELLOW);
+  check("a host not read at all -> YELLOW, never skipped", computeVerdict({ ...healthy, siteHost: null }).verdict, YELLOW);
+  check("a host with no git canister to hold it to cannot pass",
+    stateOf(computeVerdict({ ...healthy, anchors: { ...healthy.anchors, site: undefined } }), "host-governed"), BAD);
+  for (const [what, hostRecord] of [["absent", null], ["naming another module", { commit: "f".repeat(40), bundleHash: "9".repeat(64), updatedAt: 1n }], ["unreadable", { error: "RPC down" }]]) {
+    check(`ic-git#site-host record ${what} -> YELLOW`, computeVerdict({ ...healthy, hostRecord }).verdict, YELLOW);
+  }
+  check("which canister served the page left unsaid is an error, not a pass",
+    computeVerdict({ ...healthy, anchors: { ...healthy.anchors, host: undefined } }).verdict, RED);
+  // A page the git canister itself serves (a custom domain) has no host.
+  const direct = computeVerdict({ ...healthy, siteHost: null, hostRecord: null, anchors: { ...healthy.anchors, host: null } });
+  check("served by the git canister itself: no host to check, GREEN", [direct.verdict, hostIds(direct)], [GREEN, []]);
+
   // ic-git's module is read and judged, not pinned: a voted upgrade of it
   // during the window, with its record, changes nothing the election froze
   // (the poll canister and the served page are each pinned on their own).
@@ -631,27 +678,35 @@ for (const home of HOMES) {
     // At the git canister's shared host every site ic-git serves shares the
     // origin: the page there says where it lives and touches nothing.
     for (const g of SHARED) check(`at the shared host, sent home: ${g}`, movedTo(g, home), `${home}/`);
-    for (const stay of ["http://34koz.raw.localhost:4943/site/ic-vote/", "http://localhost:8080/", "https://evilicp0.io/",
-      "https://icp0.io.evil.example/", "file:///Users/someone/loader.html", "", null]) {
-      check(`not a gateway, runs: ${stay}`, movedTo(stay, home), null);
+    for (const stay of ["http://34koz.raw.localhost:4943/site/ic-vote/", "http://localhost:8080/", "http://127.0.0.1:4943/",
+      "file:///Users/someone/loader.html", "", null]) {
+      check(`this machine, or no address, runs: ${stay}`, movedTo(stay, home), null);
+    }
+    // Anywhere else too, gateway or not: a former home serves this page until
+    // its domain is dropped, and would otherwise look for a replica on the
+    // voter's own machine.
+    for (const other of ["https://former.example.org/", "https://evilicp0.io/", "https://icp0.io.evil.example/", "https://localhost.evil.example/"]) {
+      check(`neither home nor this machine, sent home: ${other}`, movedTo(other, home), `${home}/`);
     }
     // Matched by origin: a name that merely starts or ends like home's is
-    // someone else's, with the rule its own host has and not home's.
+    // someone else's, and the page there is sent home as from any other.
     const host = u.host;
-    check(`not home: https://${host}.evil.example/`, [hostFor(`https://${host}.evil.example/`, home), movedTo(`https://${host}.evil.example/`, home)], ["http://127.0.0.1:4943", null]);
-    const near = [`https://x.${host}/`, `https://evil${host}/`, `http://${host}/`, `https://${host}:8443/`];
+    const near = [`https://${host}.evil.example/`, `https://x.${host}/`, `https://evil${host}/`, `http://${host}/`, `https://${host}:8443/`];
+    for (const other of near) {
+      check(`not home: ${other}`, [movedTo(other, home), servingHost(other, home)], [`${home}/`, null]);
+    }
+    check("...and not mainnet's, off the gateway", hostFor(near[0], home), "http://127.0.0.1:4943");
     if (id) {
       // A site host is served under every gateway name, raw or not, with or
       // without a prefix: each an origin other than home, so sent there.
       for (const other of [`https://${id}.raw.icp0.io/`, `https://${id}.ic0.app/`, `https://${id}.icp1.io/`, `https://${id}.icp.net/`, `https://x--${id}.icp0.io/`]) {
         check(`another name of the site host, sent home: ${other}`, movedTo(other, home), `${home}/`);
       }
-      for (const other of near) check(`not home, at a gateway, sent home: ${other}`, movedTo(other, home), `${home}/`);
       check("siteHostOf names the canister", id, u.hostname.slice(0, -".icp0.io".length));
     } else {
-      for (const other of near) check(`not home: ${other}`, [hostFor(other, home), movedTo(other, home)], ["http://127.0.0.1:4943", null]);
       check("siteHostOf: a domain is not a site host", id, null);
     }
+    check("the canister to hold to being a site host", [servingHost(`${home}/`, home), servingHost(`${home}/index.html?x=1`, home)], [id, id]);
     // Under the loader the base decides: ic-git's loader fetches the page at
     // the git canister's /site/ URL, a gateway host, so what it runs is the
     // notice.
@@ -675,6 +730,37 @@ group("what is a site host's origin (config.js siteHostOf)", () => {
     `https://${id.toUpperCase()}.ICP0.IO`, "", null]) {
     check(`not one: ${not}`, siteHostOf(not), null);
   }
+});
+
+group("which canister served the page (config.js servingHost)", () => {
+  const id = "bkyz2-fmaaa-aaaaa-qaaaq-cai";
+  check("HOME is the site host ic-git made for ic-vote", siteHostOf(HOME), "jbylq-daaaa-aaaab-ahhla-cai");
+  check("at HOME: its canister", servingHost(`${HOME}/`), siteHostOf(HOME));
+  check("at a local gateway: the one it names", servingHost(`http://${id}.localhost:4951/?host=x`), id);
+  check("...raw too", servingHost(`http://${id}.raw.localhost:4951/`), id);
+  check("the git canister itself is not its own site host", servingHost(`http://${config.siteCanisterId}.localhost:4943/site/ic-vote/`), null);
+  for (const none of ["http://localhost:8080/", "http://127.0.0.1:4943/", `http://${id}.localhost.evil.example/`, `https://${id}.icp0.io/`, "file:///x.html", "", null]) {
+    check(`no canister named: ${none}`, servingHost(none), null);
+  }
+  withPage("file:///Users/someone/loader.html?repo=ic-vote", `${HOME}/`, () => {
+    check("under a verifier's <base>, the served URL decides", servingHost(), siteHostOf(HOME));
+  });
+});
+
+await group("reading a site host (provenance.js siteHostState)", async () => {
+  // What is asked, and what a refusal comes back as; a real host's answer is
+  // read by tools/site-host-local.sh, against a replica.
+  const id = siteHostOf(HOME);
+  const asked = [];
+  const r = await siteHostState("https://icp-api.io", id, {
+    git: config.siteCanisterId,
+    fetch: async (u) => { asked.push(String(u)); return new Response("no", { status: 503 }); },
+  });
+  check("the canister the page came from is the one asked", asked.every((u) => u.includes(id)) && asked.length > 0, true);
+  check("no certificate: not a site host, and no controllers to judge", [r.siteHost, r.controllers], [false, null]);
+  let refused = null;
+  try { await siteHostState("https://icp-api.io", id, {}); } catch (e) { refused = e.message; }
+  check("no git canister named is refused, not defaulted", refused, "no git canister to read the site host against");
 });
 
 group("development overrides only on a local page (config.js)", () => {
@@ -845,10 +931,9 @@ await group("staged site (tools/stage-site.mjs)", async () => {
 
     // Boot the linked page as a browser at `baseURI` would, with a DOM that
     // records what is shown, and a localStorage and fetch that record every
-    // touch (and refuse it, as a sandboxed page's storage does). At a gateway
-    // host other than home the page must show where it lives and touch
-    // neither. At home it must go on to storage, which shows the recorders
-    // see what they should. `home` is HOME, or the other kind of home (see
+    // touch (and refuse it, as a sandboxed page's storage does). Anywhere but
+    // home the page must show where it lives and touch neither. At home it
+    // must go on to storage, which shows the recorders see what they should. `home` is HOME, or the other kind of home (see
     // OTHER_HOME), put in the linked file's one HOME line in its place.
     const homeLine = `const HOME = ${JSON.stringify(HOME)};`;
     check("the linked file states HOME on one line", linked.toString().split(homeLine).length, 2);
@@ -908,7 +993,7 @@ await group("staged site (tools/stage-site.mjs)", async () => {
     };
     for (const home of HOMES) {
       const id = siteHostOf(home);
-      const away = ["https://34koz-jyaaa-aaaab-ahejq-cai.raw.icp0.io/site/ic-vote/", ...(id ? [`https://${id}.raw.icp0.io/`] : [])];
+      const away = ["https://34koz-jyaaa-aaaab-ahejq-cai.raw.icp0.io/site/ic-vote/", "https://former.example.org/", ...(id ? [`https://${id}.raw.icp0.io/`] : [])];
       for (const at of away) {
         const moved = await bootAt(at, home);
         check(`home ${home}, at ${at}: the page touches no storage and fetches nothing`, moved.touched, []);

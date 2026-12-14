@@ -69,8 +69,9 @@ build, ic-git under its governor and running the `ic-git#canister` build.
 | Hand-written IC agent (CBOR, candid, Ed25519) | `site/lib/` | live-replica tests |
 | Browser-side board recomputation (3rd implementation) | `site/lib/election-hash.js` | agrees with canister + CLI on live data |
 | GREEN/YELLOW/RED verdict rules | `site/lib/verifier.js` | rule tests over every section |
-| Certified module hash and controllers of the serving canister (ic-git's git canister), the poll canister, ic-git, and each of ic-git's two governors (ic-git's core, vendored) | `site/lib/ic-git-core.js`, `provenance.js::canisterState` | live test: verified against the replica's root key, refused under the pinned mainnet key |
+| Certified module hash and controllers of ic-git's git canister, the poll canister, ic-git, and each of ic-git's two governors (ic-git's core, vendored) | `site/lib/ic-git-core.js`, `provenance.js::canisterState` | live test: verified against the replica's root key, refused under the pinned mainnet key |
 | Governance judgment: poll canister governed by ic-git and running its `<repo>#app` record; ic-git under its pinned governor and running its `ic-git#canister` record; the git canister under its own pinned governor and running its `ic-git#git` record | `site/lib/verifier.js`, section 4 | rule tests; GREEN against mainnet on 2026-10-22, before ic-git's split; the two-canister rules by tests only until the next deploy |
+| Site host judgment: the canister that served the page is controlled by the git canister alone, serves this repo at the pinned commit by its own certified answer, and runs the `ic-git#site-host` record's build | `site/lib/verifier.js`, section 5; `provenance.js::siteHostState` | rule tests; read against a real host by `tools/site-host-local.sh`, and against mainnet's on 2026-12-14 |
 | Ballot gate driven by the verdict | `site/app.js` | RED blocks; YELLOW requires acknowledgement |
 
 Run it all: `tools/check.sh --live`.
@@ -323,18 +324,11 @@ than publish boards its own verifiers would reject.
 - `config.pollCanisterId` is `null` and must be set at deploy time. Until then
   the page reports RED with "nothing to verify", which is the right thing for
   it to say.
-- The page runs only at its own origin, `https://vote.jesse.glass/`, and on
-  a local replica. At an IC gateway host it shows a link there and nothing
-  else (README, "Its own origin"). Three things follow:
-  - ic-git's extensions don't check the page at that domain yet, since
-    ic-git's core pins only its own console's domain;
-  - ic-git's loader runs the page from `/site/ic-vote/`, so it shows the
-    notice;
-  - the domain's DNS is a trust row (THREAT_MODEL.md T8).
-
-  All three are ROADMAP.md, dependencies on ic-git, item 5. A site host
-  (README, "Its next origin: a site host"), which `HOME` can now be, ends
-  the first and the last; the loader still runs `/site/ic-vote/`.
+- The page runs only at its own origin, the site host
+  `https://jbylq-daaaa-aaaab-ahhla-cai.icp0.io/`, and on a local replica.
+  Anywhere else it shows a link there and nothing else (README, "Its own
+  origin"). ic-git's loader runs the page from `/site/ic-vote/`, so it
+  shows the notice; its extensions check the page at the host, from 0.5.0.
 - CI (`.github/workflows/ci.yml`) runs the offline half of `tools/check.sh`
   and the dependency gate (`deny.toml`) on every pull request. The live half
   is still run by hand, and the workflow lists the offline steps itself
