@@ -18,6 +18,8 @@
 #   DIR/Cargo.toml, Cargo.lock, rust-toolchain.toml, canisters/poll/
 #                           what reproduces app.wasm, so the repo browser
 #                           shows the source of what was installed
+#   DIR/LICENSE             this repository's; the page's third-party
+#                           notice is in site/
 #
 # The poll canister id is an input, not something this script creates: it
 # exists once ic-git has created the repo's app canister, and the page must
@@ -55,7 +57,7 @@ say "stage $out"
 rm -rf "$out"
 mkdir -p "$out/canisters/poll"
 cp "$wasm" "$out/app.wasm"
-cp Cargo.toml Cargo.lock rust-toolchain.toml "$out/"
+cp LICENSE Cargo.toml Cargo.lock rust-toolchain.toml "$out/"
 cp canisters/poll/Cargo.toml canisters/poll/poll.did "$out/canisters/poll/"
 cp -R canisters/poll/src "$out/canisters/poll/src"
 
@@ -97,6 +99,8 @@ below.
   page.
 - \`Cargo.toml\`, \`Cargo.lock\`, \`rust-toolchain.toml\`, \`canisters/poll/\`:
   the source of \`app.wasm\`.
+- \`LICENSE\`: Apache-2.0, for ic-vote. \`site/THIRD-PARTY-NOTICES.txt\` is
+  the notice of the MIT code inside \`app.js\`.
 
 ic-git configuration this tree expects, on the repo it is pushed to:
 

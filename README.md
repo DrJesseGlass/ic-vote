@@ -123,6 +123,14 @@ ic-git from a checkout beside this one, runs it on a throwaway replica,
 pushes, turns on the site host, checks what the page needs there, and
 prints the page's address at the host to open in a browser.
 
+## License
+
+Apache-2.0: [LICENSE](LICENSE). The ballot page also contains
+`@noble/curves` and `@noble/hashes`, inside ic-git's vendored core
+(`site/lib/ic-git-core.js`). Both are MIT, and their notice is
+[site/THIRD-PARTY-NOTICES.txt](site/THIRD-PARTY-NOTICES.txt), which is
+served with the page.
+
 ## Reporting
 
 A bug: https://github.com/DrJesseGlass/ic-vote/issues/new/choose. A security
