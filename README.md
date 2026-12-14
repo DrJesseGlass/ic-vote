@@ -84,76 +84,41 @@ again and writes the record.
 
 ### Its own origin
 
-The ballot page runs at `https://vote.jesse.glass/` (`HOME` in
-`site/config.js`), a hostname at which ic-git's git canister serves
-ic-vote's site and nothing else. At an IC gateway host (`/site/ic-vote/`
-on the git canister, under any gateway domain) every site ic-git serves
-shares one origin. A voting key kept in the browser there would be
-readable by any other tenant's page, and since ic-git #249 pages there
-run sandboxed, with no storage at all. So at a gateway host the page
-touches no storage, checks nothing, and links to `HOME`. On this machine
-(a local replica) it runs as before.
+The ballot page runs at `https://jbylq-daaaa-aaaab-ahhla-cai.icp0.io/`
+(`HOME` in `site/config.js`). That is a site host: a canister ic-git's git
+canister made for ic-vote's site alone, is the only controller of, and
+copies each commit the site serves to (ic-git docs/TENANCY.md, "Site
+hosts"). The origin is the page's own, so the voting key it keeps in the
+browser is too.
 
-Setting up the domain is done once, by ic-git's procedure (ic-git
-docs/TENANCY.md, "Custom domains"):
+At any other address the page touches no storage, checks nothing, and links
+to `HOME`. At `/site/ic-vote/` on the git canister every site ic-git serves
+shares one origin, where any other tenant's page could read the key, and
+since ic-git #249 pages there run sandboxed, with no storage at all. The
+host's other gateway names (`<id>.raw.icp0.io`, `<id>.icp1.io`) are origins
+of their own. On this machine (a local replica) the page runs as before.
 
-1. In the `jesse.glass` zone (Route 53):
+On each load the page checks that the canister that served it is that host:
+controlled by the git canister alone, and serving this repo at the
+election's pinned commit, both from certificates (`site/lib/verifier.js`,
+section 5). ic-git's extensions check the page there from 0.5.0. What
+remains is the gateway, as at any IC address (THREAT_MODEL.md T5, 2.8).
+ic-git's loader fetches the page at `/site/ic-vote/`, so what it runs is
+the notice.
 
-   | name | type | value |
-   |---|---|---|
-   | `vote.jesse.glass` | CNAME | `vote.jesse.glass.icp1.io` |
-   | `_canister-id.vote.jesse.glass` | TXT | `34koz-jyaaa-aaaab-ahejq-cai` |
-   | `_acme-challenge.vote.jesse.glass` | CNAME | `_acme-challenge.vote.jesse.glass.icp2.io` |
-   | `_ic-git.vote.jesse.glass` | TXT | `ic-vote` |
+The host was turned on with `set_site_host("ic-vote", true)` on ic-git,
+beside the site's domains in the console, which names the canister.
+Turning it off deletes the canister, and the origin with it. After a push,
+`tools/push-ic-git.sh` waits for the git canister to copy the commit to the
+host, and checks that the host's `/.well-known/ic-git-site` names this repo
+and the git canister.
 
-2. Once `dns.google` and `cloudflare-dns.com` both answer the `_ic-git`
-   record: `set_site_domains("ic-vote", vec { "vote.jesse.glass" })` on
-   ic-git (umobs), from the repo's owner or an operator. The git canister's
-   `/.well-known/ic-domains` then lists the name.
-3. `curl -sL https://icp.net/custom-domains/v1/vote.jesse.glass/validate`,
-   then the same URL without `/validate` with `-X POST`, then GET until
-   `registration_status` is `registered`. The certificate follows within
-   minutes.
+Moving `HOME` changes the origin, and keys kept in browsers do not follow,
+so it is done only while no election is open. `HOME` can also be a custom
+domain (ic-git docs/TENANCY.md, "Custom domains"), as it was until
+2026-12-14; that adds the domain's DNS to what a voter trusts.
 
-`tools/push-ic-git.sh` checks that `HOME` serves the pushed commit and
-says what is missing when it does not.
-
-What the move costs, said plainly. Whoever controls `jesse.glass`'s DNS
-can point the name elsewhere and take the origin, with the keys voters
-kept under it (THREAT_MODEL.md T8, 2.8). And ic-git's extensions check
-pages only at the hosts and domains ic-git's core pins. That is its own
-console's domain, not this one, so they load the page at `HOME`
-unchecked. Its responses are still certified by the git canister and
-verified by the IC's gateway. ic-git's loader fetches the page at
-`/site/ic-vote/`, so what it runs is the notice.
-
-### Its next origin: a site host
-
-ic-git can serve a site from a canister of its own, a site host, at
-`https://<id>.icp0.io/` (ic-git docs/TENANCY.md, "Site hosts"). The git
-canister makes it, is its only controller, and copies each commit the
-site serves to it. Its origin is the canister's id, so there is no DNS
-for anyone to repoint (THREAT_MODEL.md T8 goes), and ic-git's extensions
-check a page there from 0.5.0. `HOME` can be one: the page runs at `HOME`
-and is sent there from every other gateway name, the host's own
-`<id>.raw.icp0.io` and `<id>.icp1.io` among them, each an origin of its
-own (`movedTo`, `siteHostOf` in `site/config.js`).
-
-The move, once ic-git's git canister release with site hosts is on
-mainnet (ROADMAP.md, item 5), while no election is open, since keys kept
-in browsers at the old origin do not follow:
-
-1. `set_site_host("ic-vote", true)` on ic-git, beside the site's domains
-   in the console, from the repo's owner or an operator. The answer names
-   the canister. It charges 1.5 trillion cycles to the owner's balance.
-2. `HOME` in `site/config.js` set to `https://<that id>.icp0.io`, then a
-   push. `tools/push-ic-git.sh` waits for the git canister to copy the
-   commit to the host, and checks that the host's
-   `/.well-known/ic-git-site` names this repo and the git canister.
-3. The domain dropped: `set_site_domains("ic-vote", vec {})`, its four
-   records, and `DELETE` of its registration.
-
-To rehearse it on this machine, `tools/site-host-local.sh --keep` builds
+To rehearse on this machine, `tools/site-host-local.sh --keep` builds
 ic-git from a checkout beside this one, runs it on a throwaway replica,
 pushes, turns on the site host, checks what the page needs there, and
 prints the page's address at the host to open in a browser.

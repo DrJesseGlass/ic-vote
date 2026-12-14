@@ -6,7 +6,7 @@
 // set alongside it. A layout where the ballot is present and later disabled
 // has a window in which it is present and enabled.
 
-import { configFromURL, isLocal, movedTo, pageURL } from "./config.js";
+import { configFromURL, isLocal, movedTo, pageURL, servingHost } from "./config.js";
 import { Agent, Ed25519Identity } from "./lib/agent.js";
 import { toHex, fromHex } from "./lib/sha256.js";
 import * as prov from "./lib/provenance.js";
@@ -39,10 +39,10 @@ const state = {
 // --- boot -----------------------------------------------------------------
 
 async function boot() {
-  // First, before anything reads or writes the browser's storage: at an IC
-  // gateway host other than HOME that storage is shared with every site
-  // ic-git serves (or, sandboxed, throws), or is not the storage at HOME, so
-  // the page there keeps no key and checks nothing. It says where it lives
+  // First, before anything reads or writes the browser's storage: anywhere
+  // but HOME and this machine that storage is shared with every site ic-git
+  // serves (or, sandboxed, throws), or is not the storage at HOME, so the
+  // page there keeps no key and checks nothing. It says where it lives
   // instead (config.js, HOME).
   const home = movedTo(pageURL());
   if (home) {
@@ -254,18 +254,23 @@ async function verifyProvenance(seq = state.loadSeq) {
     if (typeof key === "string") reads.rootKey = key;
   }
   const canister = (id) => attempt(() => prov.canisterState(cfg.host, id, reads));
+  // The site host this page came from, held to being one: null only where
+  // the git canister itself served it.
+  const host = servingHost(pageURL());
 
-  const [served, registryRecord, appRecord, canisterRecord, gitRecord, site, icGit, poll, governor, siteGovernor] = await Promise.all([
+  const [served, registryRecord, appRecord, canisterRecord, gitRecord, hostRecord, site, icGit, poll, governor, siteGovernor, siteHost] = await Promise.all([
     attempt(() => prov.servedBundle(new URL("./index.html", pageURL()).href)),
     pin ? record(`${pin.repo}#site`) : null,
     pin ? record(`${pin.repo}#app`) : null,
     pin ? record("ic-git#canister") : null,
     pin ? record("ic-git#git") : null,
+    pin && host ? record("ic-git#site-host") : null,
     pin ? canister(cfg.siteCanisterId) : null,
     pin ? canister(cfg.icGitCanisterId) : null,
     pin ? canister(cfg.pollCanisterId) : null,
     pin ? canister(cfg.governor.id) : null,
     pin ? canister(cfg.siteGovernor.id) : null,
+    pin && host ? attempt(() => prov.siteHostState(cfg.host, host, { ...reads, git: cfg.siteCanisterId })) : null,
   ]);
 
   const verdict = computeVerdict({
@@ -275,14 +280,17 @@ async function verifyProvenance(seq = state.loadSeq) {
     appRecord,
     canisterRecord,
     gitRecord,
+    hostRecord,
     site,
     icGit,
     poll,
     governor,
     siteGovernor,
+    siteHost,
     anchors: {
       icGit: cfg.icGitCanisterId,
       site: cfg.siteCanisterId,
+      host,
       registries: cfg.registries,
       governor: cfg.governor,
       siteGovernor: cfg.siteGovernor,

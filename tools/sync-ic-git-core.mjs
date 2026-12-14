@@ -14,7 +14,9 @@
 //                       canister's module hash and controllers out of a state
 //                       certificate the IC signed, checked against the pinned
 //                       NNS root key through the subnet delegation
-//                       (ic-git docs/CERTIFIED.md)
+//                       (ic-git docs/CERTIFIED.md), and
+//                       `Verifier.readSiteHost` says whether a canister is a
+//                       site host of the git canister, and of which repo
 //
 // Why a copy and not an import: the ballot page is served from a commit and
 // pinned by hash, and tools/stage-site.mjs links every module the page runs
@@ -152,9 +154,10 @@ const want =
   `// ic-git's verification core, vendored whole: the BLS12-381 verifier and\n` +
   `// the core that uses it to read a canister's module hash and controllers\n` +
   `// out of a state certificate the IC signed (ic-git docs/CERTIFIED.md).\n` +
-  `// This page uses Verifier.readCanisterState and Verifier.DEFAULTS; the\n` +
-  `// rest of the core rides along so that the copy is the file ic-git\n` +
-  `// tests, not an excerpt. To update: node tools/sync-ic-git-core.mjs.\n` +
+  `// This page uses Verifier.readCanisterState, Verifier.readSiteHost and\n` +
+  `// Verifier.DEFAULTS; the rest of the core rides along so that the copy\n` +
+  `// is the file ic-git tests, not an excerpt. To update:\n` +
+  `// node tools/sync-ic-git-core.mjs.\n` +
   `// To check without an ic-git checkout: node tools/sync-ic-git-core.mjs --verify.\n` +
   `${texts[0]}\n${texts[1]}\nexport { Verifier };\n`;
 

@@ -18,10 +18,9 @@ able to, and any change that adds a row is a design regression.
 | T2 | The voter's browser and OS | Sees the plaintext choice before encryption | **No** -- hard floor of remote voting |
 | T3 | The approvers of the ic-vote repo on ic-git (K of N, not all colluding), and of ic-git's own code through its governors (one for each of ic-git's two canisters) | Bridge from certified module hash to auditable source: nothing is installed in any governed canister that they did not vote through, and each install is recorded on chain | No, but it amortizes -- one approval covers every election run on that build |
 | T4 | The eligibility issuer (whoever defines the roll) | Decides who is a voter | No -- this is a political question, not a cryptographic one |
-| T5 | The HTTP gateway | For *non-verifying users*: delivers the bundle and can lie about it. For **everyone**: sees the source IP and timing of every request, including ballot submissions (2.7) | Integrity: yes, per-user, by running the verifier. Metadata: no |
+| T5 | The HTTP gateway, and whoever runs the DNS and certificates of `icp0.io` | For *non-verifying users*: delivers the bundle and can lie about it, and what it serves in the page's place has the page's origin, so it can read the voting key the browser keeps there (2.8). For **everyone**: sees the source IP and timing of every request, including ballot submissions (2.7) | Integrity: yes, per-user, by running the verifier. Metadata: no |
 | T6 | The election administrator, for *availability* only | Can stop or delay an election | Partially (open bulletin board makes censorship evident) |
 | T7 | The controllers of the poll and site canisters, *bounded by the pin* | A controller can upgrade a canister, replacing the code that counts ballots or the page that collects them | Not removable, but contained: the election pins both module hashes for the window (see 2.5), so a mid-window change is a RED verdict rather than a silent one |
-| T8 | Whoever controls the DNS of the page's own hostname (`HOME` in site/config.js, `vote.jesse.glass`) | Can point the name at a server of their own, which then has the page's origin: it reads the voting key each voter's browser keeps there, and serves a page that says whatever it likes to a voter who does not verify independently (2.8) | Not while the key is kept in the browser at an origin a DNS name defines. A site host removes the row: its origin, `<id>.icp0.io`, is the canister's id, bound to the canister by the IC's certification with no DNS in between. `HOME` can be one (site/config.js); the move is ROADMAP.md, item 5 |
 
 Deliberately **not** on the list, and this is the point of the project:
 
@@ -29,8 +28,8 @@ Deliberately **not** on the list, and this is the point of the project:
   and the controller structure is read from the IC's certificates, not asked);
 - the CI pipeline, its secrets, and everyone with commit access to it
   (no standing deploy credential exists);
-- a CDN (no mutable hosting layer), and DNS, except the page's own name
-  (T8);
+- a CDN (no mutable hosting layer), and any DNS zone of this project's: the
+  page's name is its canister's id under `icp0.io` (T5);
 - the tallier's honesty (E2E-V proofs replace it);
 - the canister's ability to read ballots (vetKD replaces it -- V1 onward).
 
@@ -131,7 +130,8 @@ agree with the pin by construction.
 *Since ic-git's split* (ic-git docs/CANISTER_SPLIT.md, 2026-11-16), ic-git is
 two canisters, each under a governor of its own: ic-git itself, the
 authority, which controls the poll canister and publishes the records, and
-its git canister, which serves the ballot page and controls nothing. The
+its git canister, which serves the ballot page, or copies it to the site
+host that does (2.8) and that it alone controls. The
 serving canister the pin names (`site_canister`, `module_sha256`) is the git
 canister. ic-git itself is read and judged by section 4, but **not pinned**:
 the poll canister has no method a controller may call that others may not,
@@ -233,39 +233,38 @@ origin. Any tenant's page there could read the key. No row of section 1
 named this. It was an exposure to every ic-git tenant, which is worse
 than any row.
 
-*Here:* the page runs at its own origin, `HOME` (site/config.js), a
-hostname at which the git canister serves this site and nothing else. At
-any IC gateway host it stops before touching storage and links there
-(app.js `boot`; tools/test-site-lib.mjs boots the staged page at both and
-records every storage access). The responses at `HOME` are certified by
-the git canister and checked by the IC's gateway, like those at
-`/site/`.
+*Here:* the page runs at its own origin, `HOME` (site/config.js): a site
+host, `https://jbylq-daaaa-aaaab-ahhla-cai.icp0.io`, a canister ic-git's
+git canister made for this site alone, is the only controller of, and
+copies each served commit to (ic-git docs/TENANCY.md, "Site hosts"). At any
+other address but this machine's the page stops before touching storage and
+links there (app.js `boot`; tools/test-site-lib.mjs boots the staged page
+at each kind and records every storage access).
 
-*Residual:* T8. The origin is defined by a DNS name, and whoever controls
-the zone can point the name at a server of their own. The IC's
-certification does not reach a server that is not the IC. Such a server
-has the origin, and with it every key voters kept under it, and can serve
-a page that claims any verdict. A voter is protected only by an
-independent check. ic-git's extensions do not yet check the page at
-`HOME`, because ic-git's core pins its own console's domain, not tenants'.
-ic-git's loader runs the page from `/site/`, so what it shows is the
-notice. Both are ic-git's to extend. The page's own verdict is computed
-by the page, so a substituted page can fake it (2.1 holds only for the
-reviewed page).
+The page holds the canister that served it to being that host on each load
+(site/lib/verifier.js, section 5). From a certified read, its only
+controller must be the git canister, or the verdict is RED. By its own
+certified answer, it must serve this repo at the pinned commit, or RED. And
+it should run the build recorded as `ic-git#site-host`. The election pins
+no hash for the host: the git canister installs there only the module it
+carries, and that canister's module is pinned (2.5).
 
-*Successor:* a site host, which removes T8. It is a canister ic-git's git
-canister makes for this site alone and is the only controller of, at
-`https://<id>.icp0.io` (ic-git docs/TENANCY.md, "Site hosts"). The name
-is the canister's id, so there is no zone to repoint: the name reaches
-that canister or nothing, and what it serves is certified by it and
-checked by the IC's gateway. ic-git's extensions check a page there from
-0.5.0, as they check a pinned domain (ic-git docs/EXTENSION.md, "Site
-hosts"). `HOME` can be one (site/config.js, `siteHostOf`): the page runs
-there, and is sent there from every other gateway name, the host's own
-raw and other names among them, each an origin of its own;
-tools/test-site-lib.mjs runs every rule under both kinds of home. Moving
-changes the origin, and keys kept in browsers do not follow, so it is
-done while no election is open (ROADMAP.md, item 5).
+*Residual:* T5. The origin is a name under `icp0.io`, and whoever answers
+for it -- its gateways, its DNS -- can serve other bytes there. Those bytes
+have the origin, and with it every key voters kept under it, and can claim
+any verdict: the page's own verdict is computed by the page (2.1 holds only
+for the reviewed page). A voter is protected by an independent check, and
+ic-git's extensions make one here, from 0.5.0: they learn site hosts, and
+run no script at one until its page is verified (ic-git docs/EXTENSION.md,
+"Site hosts"). T5 is not new here: the page has been behind the IC's
+gateways at every address it has had.
+
+*Until 2026-12-14* `HOME` was `https://vote.jesse.glass`, a custom domain.
+That cost a row of section 1, T8: whoever controlled the domain's DNS could
+point the name at a server of their own and have the origin. The site host
+removed it. ic-git's extensions did not check the page there either. Keys
+kept under that origin did not follow the move, which was made with no
+election open.
 
 ## 3. Coercion resistance, stated honestly
 
@@ -312,19 +311,22 @@ detection clamp is applied:
 - **GREEN** -- served bundle matches the recorded commit; the serving and
   poll canisters' certified module hashes match the election's pins; the
   poll canister is governed by ic-git and runs the build ic-git recorded;
-  ic-git and its git canister, which serves the page, are each governed by
-  their own pinned governor and run the build each recorded.
+  ic-git and its git canister are each governed by their own pinned
+  governor and run the build each recorded; the site host that served the
+  page is controlled by the git canister alone, serves the pinned commit,
+  and runs the build ic-git recorded.
 - **YELLOW** -- something could not be checked: a certificate the core
   refused or could not fetch, a stale certificate, a registry record missing
-  or unreadable, either of ic-git's canisters running a voted module its
-  record does not name yet; or the serving canister's hash changed since
+  or unreadable, either of ic-git's canisters, or the site host, running a
+  module its record does not name yet; or the git canister's hash changed since
   this browser last looked.
 - **RED** -- bundle mismatch; a canister's hash off its pin; a pin naming a
   serving canister other than the git canister (an election pinned before
   ic-git's split names ic-git); a poll canister anyone but ic-git can
   change, or running a build no record approves; either of ic-git's
   canisters not under its own pinned governor; a governor that is not the
-  recorded one.
+  recorded one; a site host anyone but the git canister can change, or one
+  serving another site or commit.
 
 A RED verdict during an open voting window is an incident, not a warning
 banner, and the UI should treat it that way.

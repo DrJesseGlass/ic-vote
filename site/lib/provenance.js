@@ -4,8 +4,10 @@
 //      serves (`<repo>#site`), the build ic-git installed in its poll
 //      canister (`<repo>#app`), and the build ic-git itself runs
 //      (`ic-git#canister`);
-//   2. what the serving canister, the poll canister and ic-git's governor
-//      actually run, and who controls each, on the IC's own word;
+//   2. what the git canister, the poll canister and ic-git's governor
+//      actually run, and who controls each, on the IC's own word, and
+//      whether the canister that served this page is a site host of that
+//      git canister;
 //   3. what bytes were actually served for this page.
 //
 // Fact 1 comes from an EVM JSON-RPC endpoint, 2 and 3 from the IC. Both are
@@ -108,6 +110,26 @@ export async function canisterState(icApi, canisterText, { rootKey, now, fetch: 
   if (now !== undefined) options.now = now;
   if (fetchImpl !== undefined) options.fetch = fetchImpl;
   return Verifier.readCanisterState(canisterText, options);
+}
+
+/// Whether a canister is a site host of the git canister `git`, and which
+/// repo and commit it serves, as ic-git's core reads one: its certified state
+/// shows the git canister its only controller (check H1), and its own answer
+/// at /.well-known/ic-git-site, whose certificate the core checks itself,
+/// names the repo, the commit and that git canister (H2).
+///
+/// Resolves to the core's report: `{ siteHost, repo, commit, moduleHash,
+/// controllers, stale, checks }`. `controllers` is null when its state was
+/// not certified; `siteHost` is true only when both checks passed. `rootKey`
+/// is as in canisterState.
+export async function siteHostState(icApi, canisterText, { git, rootKey, now, fetch: fetchImpl } = {}) {
+  // The core would fall back to the mainnet git canister it pins.
+  if (!git) throw new Error("no git canister to read the site host against");
+  const options = { icApi, git };
+  if (rootKey !== undefined) options.rootKey = rootKey;
+  if (now !== undefined) options.now = now;
+  if (fetchImpl !== undefined) options.fetch = fetchImpl;
+  return Verifier.readSiteHost(canisterText, options);
 }
 
 /// The root key a LOCAL replica signs with, read from the replica itself.

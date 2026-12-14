@@ -23,7 +23,8 @@
 #      by ic-git's headers, with no sandbox; /.well-known/ic-git-site naming
 #      the repo, the commit and the git canister; the git canister the host's
 #      only controller; and /site/ic-vote/ on the git canister still
-#      sandboxed;
+#      sandboxed; then, with the page's own code, the check it makes of the
+#      host on each load (provenance.js, siteHostState);
 #   5. create an election pinned to what was pushed, with a roll of one
 #      throwaway voter, so the page at the host has a verdict to compute.
 #
@@ -31,10 +32,12 @@
 # and records, so nothing here is checked by them. The page's verdict here
 # is RED, and says why: the registry records on Sepolia name mainnet's
 # commits, and this ic-git is controlled by a person, not the governors
-# config.js pins. What it does rehearse is the page at an origin of its own:
+# config.js pins. The site host's module is one built here, not the recorded
+# build, which the page says too. What it does rehearse is the page at an origin of its own:
 # it runs there, keeps its key across loads, reads each canister's certified
-# state, and re-reads its own bytes from the host ("Served bundle matches the
-# election's pin"). Open the URL it prints (in a browser, with --keep) to see
+# state, finds the canister that served it to be this repo's site host, and
+# re-reads its own bytes from the host ("Served bundle matches the election's
+# pin"). Open the URL it prints (in a browser, with --keep) to see
 # that.
 #
 # Each check prints PASS or FAIL, and the script exits non-zero if any failed.
@@ -171,6 +174,21 @@ expect "/.well-known/ic-git-site names the repo, the commit and the git canister
   "^$repo $commit $G\$"
 expect "/site/$repo/ on the git canister: the same page" "$(fetched "http://$G.localhost:$port/site/$repo/") $(same_as "$site/index.html")" '^200 [0-9]+ same$'
 expect "  ...sandboxed, the host every site shares" "$(hdr content-security-policy)" '^sandbox '
+# The page's own check of the host, with the page's own code: which canister
+# the address names, and whether that is a site host of this git canister.
+# Against another git canister the same host is refused.
+cat >"$work/host.mjs" <<'EOF'
+const [site, page, api, git] = process.argv.slice(2);
+const { servingHost, HOME } = await import(site + "/config.js");
+const prov = await import(site + "/lib/provenance.js");
+const id = servingHost(page, HOME, git);
+const rootKey = await prov.localRootKey(api);
+const r = await prov.siteHostState(api, id, { git, rootKey });
+const other = await prov.siteHostState(api, id, { git: "aaaaa-aa", rootKey });
+console.log([id, r.siteHost, r.repo, r.commit, r.stale, "other", other.siteHost].join(" "));
+EOF
+expect "the page's own check finds it this repo's site host, at this commit, and no other git canister's" \
+  "$(node "$work/host.mjs" "file://$HERE/site" "$home/" "http://127.0.0.1:$port" "$G" 2>&1)" "^$SH true $repo $commit false other false\$"
 
 say "an election pinned to what was pushed"
 # The pin is the push's own values, so that the page's served-bytes check has

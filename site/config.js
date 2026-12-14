@@ -12,30 +12,32 @@
 
 /// The ballot page's own origin: a host at which this site is served and no
 /// other, so that what the page keeps in the browser -- the voter's key -- is
-/// its own. The page runs here and, for development, on this machine. One of
-/// two kinds:
+/// its own. The page runs here and, for development, on this machine.
 ///
-/// - A site host, `https://<id>.icp0.io`: a canister ic-git's git canister
-///   creates for this site alone, is the only controller of, and copies each
-///   commit the site serves to (ic-git docs/TENANCY.md, "Site hosts"). The
-///   name is the canister's id, so the origin is bound to the canister by the
-///   IC's certification, with no DNS in between (siteHostOf).
-/// - A custom domain at which the git canister serves this site (ic-git
-///   docs/TENANCY.md, "Custom domains"). Its DNS is a trust anchor like the
-///   ids below: whoever controls it can point the name at a server of their
-///   own and have the origin, with every key voters kept under it
-///   (THREAT_MODEL.md 2.8).
+/// It is a site host, `https://<id>.icp0.io`: a canister ic-git's git
+/// canister made for this site alone, is the only controller of, and copies
+/// each commit the site serves to (ic-git docs/TENANCY.md, "Site hosts").
+/// The page checks that of the canister on each load (servingHost;
+/// lib/verifier.js, section 5). No DNS zone of this project's is in the
+/// name. The gateway is, as at any IC address: whoever runs icp0.io can
+/// answer there with other bytes (THREAT_MODEL.md T5, 2.8).
 ///
-/// Anywhere else at an IC gateway the page only says where it lives
-/// (movedTo, app.js). At `/site/ic-vote/` on the git canister every site
-/// ic-git serves shares one origin: whatever the page kept there any other
-/// tenant's page could read, and since ic-git #249 pages there run
-/// sandboxed, with no storage at all. A site host is also served under the
-/// IC's other gateway names (raw, ic0.app, icp1.io): each is an origin of
-/// its own, so a key kept there would not be the one kept at HOME.
+/// HOME can also be a custom domain at which the git canister serves this
+/// site (ic-git docs/TENANCY.md, "Custom domains"), as it was until
+/// 2026-12-14 (vote.jesse.glass). That adds the domain's DNS as a trust
+/// anchor: whoever controls it can point the name at a server of their own
+/// and have the origin, with every key voters kept under it.
+///
+/// Anywhere else the page only says where it lives (movedTo, app.js). At
+/// `/site/ic-vote/` on the git canister every site ic-git serves shares one
+/// origin: whatever the page kept there any other tenant's page could read,
+/// and since ic-git #249 pages there run sandboxed, with no storage at all.
+/// At a former home, or at another gateway name of the site host (raw,
+/// ic0.app, icp1.io), the origin is not HOME's, so a key kept there would
+/// not be the one kept here.
 ///
 /// An origin, exactly: no path, no trailing slash, https, default port.
-export const HOME = "https://vote.jesse.glass";
+export const HOME = "https://jbylq-daaaa-aaaab-ahhla-cai.icp0.io";
 
 export const config = {
   /// Where to talk to the IC: mainnet when the page came from its own origin
@@ -60,8 +62,9 @@ export const config = {
   /// is. ic-git's core pins it as DEFAULTS.canister.
   icGitCanisterId: "umobs-yiaaa-aaaab-agyrq-cai",
 
-  /// The git canister: it serves this bundle (umobs answers the old /site/
-  /// URLs with a redirect here) and holds the commits, and controls nothing.
+  /// The git canister: it holds the commits, serves this bundle at
+  /// /site/ic-vote/, and is the only controller of the site host it copies
+  /// the bundle to (HOME).
   /// The election's pin must name it (`site_canister`), and its module is
   /// the one the pin freezes for the voting window (`module_sha256`). Set at
   /// deploy time with the poll canister. ic-git's core pins it as
@@ -148,47 +151,63 @@ export function hostFor(url, home = HOME) {
   return "http://127.0.0.1:4943";
 }
 
-/// The IC's gateway domains. A canister is served at every one of them, raw or
-/// not, and under any prefix a gateway drops (ic-git docs/TENANCY.md,
-/// "Console"), so each is the git canister's shared host.
-const GATEWAYS = ["icp0.io", "ic0.app", "icp1.io", "icp.net"];
-
-/// Where the ballot page lives, for a page served from `url` at an IC
-/// gateway host other than `home` (HOME; a parameter for the tests, as in
-/// hostFor); null anywhere else (`home` itself, this machine, a URL that is
-/// not one). A page given an address here stops before it touches the
-/// browser's storage: at the shared host that storage is every tenant's, or,
-/// sandboxed, nobody's, and at another name of a site host it is not the
-/// storage at `home`.
+/// Where the ballot page lives, for a page served from `url` over http or
+/// https anywhere but `home` (HOME; a parameter for the tests, as in hostFor)
+/// and this machine; null at those two, and for a URL that is not one. A page
+/// given an address here stops before it touches the browser's storage: at
+/// the git canister's shared host that storage is every tenant's, or,
+/// sandboxed, nobody's, and at any other origin it is not the storage at
+/// `home`.
 ///
-/// `home` first, by origin: a site host is itself at a gateway host, and its
-/// other names (`<id>.raw.icp0.io`, `<id>.icp1.io`, ...) are not its origin.
+/// Everywhere, and not a list of gateway domains: a former home still serves
+/// this page until its domain is dropped, the IC has more gateway names than
+/// one list keeps up with, and a copy at any other address has no replica to
+/// talk to and no key worth keeping.
 export function movedTo(url, home = HOME) {
   try {
     const u = new URL(url);
-    if (u.origin === home) return null;
-    const h = u.hostname;
-    if (GATEWAYS.some((g) => h === g || h.endsWith(`.${g}`))) return `${home}/`;
+    if (u.origin === home || isLocal(url)) return null;
+    if (u.protocol === "https:" || u.protocol === "http:") return `${home}/`;
   } catch {
-    // not a URL: not a gateway's
+    // not a URL: nowhere to be sent from
   }
   return null;
 }
 
+/// A canister id as text. Its shape only, not its checksum: the ids read with
+/// it are constants in this file, reviewed with it, or a local gateway's.
+const CANISTER_ID = "[a-z2-7]{5}(?:-[a-z2-7]{5}){3}-[a-z2-7]{3}";
+
 /// The site host `home` names: its canister id when `home` is exactly
 /// `https://<id>.icp0.io`, the certified gateway host of a canister, and null
 /// for anything else (a custom domain, the raw host, a prefixed or other
-/// gateway name). Read by tools/push-ic-git.sh to check the host serves the
-/// pushed commit and says it is this repo's. The id's shape only, not its
-/// checksum: HOME is a constant in this file, reviewed with it.
+/// gateway name). Read here by servingHost, and by tools/push-ic-git.sh to
+/// check the host serves the pushed commit and says it is this repo's.
 export function siteHostOf(home = HOME) {
   try {
     const u = new URL(home);
     if (u.origin !== home || u.protocol !== "https:") return null;
     // The host, port and all: an https origin with a port of its own is not
     // the gateway's.
-    const m = /^([a-z2-7]{5}(?:-[a-z2-7]{5}){3}-[a-z2-7]{3})\.icp0\.io$/.exec(u.host);
+    const m = new RegExp(`^(${CANISTER_ID})\\.icp0\\.io$`).exec(u.host);
     return m ? m[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+/// The canister a page at `url` was served by, when that is to be a site
+/// host, which the verdict then holds it to being (lib/verifier.js, section
+/// 5): the one HOME names, at HOME; and on this machine the one a local
+/// gateway names (`<id>.localhost`), so that tools/site-host-local.sh
+/// rehearses the same check. Null where the git canister itself (`git`)
+/// serves the page: a custom domain, or its own host.
+export function servingHost(url = pageURL(), home = HOME, git = config.siteCanisterId) {
+  try {
+    const u = new URL(url);
+    if (u.origin === home) return siteHostOf(home);
+    const m = new RegExp(`^(${CANISTER_ID})(?:\\.raw)?\\.localhost$`).exec(u.hostname);
+    return m && m[1] !== git ? m[1] : null;
   } catch {
     return null;
   }
