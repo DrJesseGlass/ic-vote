@@ -374,25 +374,34 @@ What V0 needs from ic-git, and where each stands:
    went through the same path.
 4. **Multi-chain EVM config** -- currently single-chain (Sepolia); needed to
    put the election's provenance on the chain the organization actually uses.
-5. **The page's own origin** -- a site host, a canister of this site's own
-   at `https://jbylq-daaaa-aaaab-ahhla-cai.icp0.io/` (README, "Its own
-   origin"). ic-git's side is done: the release that carries site hosts
-   (v0.3.28, commit 20f52b6, 2026-12-13), extensions 0.5.0, which check the
-   page there, and the host itself, turned on 2026-12-14. It replaces the
-   custom domain `vote.jesse.glass` (stage A) and the name-service hostname
-   once planned after it, and takes the domain's DNS out of the trust set
-   (THREAT_MODEL.md 2.8). In this repo: `HOME` is the host, and the page
-   checks on each load that the canister that served it is that host
-   (site/lib/verifier.js, section 5, with ic-git core 1.2.0).
+5. **The page's own origin** -- done 2026-12-15. The page is at a site
+   host, `https://jbylq-daaaa-aaaab-ahhla-cai.icp0.io/` (README, "Its own
+   origin"): a canister of this site's own, which ic-git's git canister
+   made and alone controls. ic-git's side: the release that carries site
+   hosts (v0.3.28, commit 20f52b6, 2026-12-13), the host itself, turned on
+   2026-12-14, and extensions 0.5.0, which check a page there (in both
+   stores' review since 2026-12-15). This repo's side: `HOME` is the host,
+   and the page checks on each load that the canister that served it is
+   that host (site/lib/verifier.js, section 5, with ic-git core 1.2.0). It
+   replaced the custom domain `vote.jesse.glass` (stage A) and the
+   name-service hostname once planned after it, and took the domain's DNS
+   out of the trust set (THREAT_MODEL.md 2.8).
 
-   Left to do, in order, with no election open:
-   1. push this commit to ic-git, approve it, and publish `ic-vote#site`;
-   2. load the page at the host with the extensions;
-   3. drop the domain: `set_site_domains("ic-vote", vec {})` on ic-git,
-      `DELETE https://icp.net/custom-domains/v1/vote.jesse.glass`, and the
-      zone's four records (`vote`, and `_canister-id.vote`,
-      `_acme-challenge.vote` and `_ic-git.vote`). Until then the page there
-      links to `HOME`.
+   The move, on 2026-12-15, with no election open:
+   - ic-git commit `4e0fd44dd926b166a1c7e8640903b0db1c46e86d`, staged from
+     this repo's `f61aa35`, was approved and deployed. The poll canister
+     runs `fa897c90c3a7f9b29b8320acd0946f3035af85d90e9303c6450b89aca8f54145`,
+     and both records name the commit: `ic-vote#app`
+     (`0x3d5232bad93b1475868ff265e45967da9b6d02c1d3db664b038e292003f14456`)
+     and `ic-vote#site`
+     (`0x42314c593a84525c93c29715279c5cf54b6f7d6059dd6cb6b97265ef726c29ea`).
+   - The verdict, read from mainnet for the pin an election opened then
+     would carry, was GREEN on all 21 checks.
+   - Extensions 0.5.0, unpacked from ic-git's main, verified the page at
+     the host in Chrome and Firefox (ic-git #274).
+   - The domain was dropped: `set_site_domains("ic-vote", vec {})` on
+     ic-git, the zone's four records deleted, and its registration
+     deleted at icp.net. `vote.jesse.glass` no longer resolves.
 
 Item 4 is what remains on ic-git's side. One gap is this repo's: the
 election's own `certified_head` certificate (check G) is still taken apart
