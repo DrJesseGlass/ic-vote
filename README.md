@@ -101,8 +101,8 @@ of their own. On this machine (a local replica) the page runs as before.
 On each load the page checks that the canister that served it is that host:
 controlled by the git canister alone, and serving this repo at the
 election's pinned commit, both from certificates (`site/lib/verifier.js`,
-section 5). ic-git's extensions check the page there from 0.5.0. What
-remains is the gateway, as at any IC address (THREAT_MODEL.md T5, 2.8).
+section 5). ic-git's extensions check the page there from 0.5.0, in both
+stores' review since 2026-12-15. What remains is the gateway, as at any IC address (THREAT_MODEL.md T5, 2.8).
 ic-git's loader fetches the page at `/site/ic-vote/`, so what it runs is
 the notice.
 
@@ -116,7 +116,9 @@ and the git canister.
 Moving `HOME` changes the origin, and keys kept in browsers do not follow,
 so it is done only while no election is open. `HOME` can also be a custom
 domain (ic-git docs/TENANCY.md, "Custom domains"), as it was until
-2026-12-14; that adds the domain's DNS to what a voter trusts.
+2026-12-14; that adds the domain's DNS to what a voter trusts. The move
+went live on 2026-12-15, and that domain, `vote.jesse.glass`, was dropped
+the same day (ROADMAP.md, item 5).
 
 To rehearse on this machine, `tools/site-host-local.sh --keep` builds
 ic-git from a checkout beside this one, runs it on a throwaway replica,

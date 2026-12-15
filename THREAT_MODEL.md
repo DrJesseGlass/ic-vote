@@ -263,8 +263,9 @@ gateways at every address it has had.
 That cost a row of section 1, T8: whoever controlled the domain's DNS could
 point the name at a server of their own and have the origin. The site host
 removed it. ic-git's extensions did not check the page there either. Keys
-kept under that origin did not follow the move, which was made with no
-election open.
+kept under that origin did not follow the move, which went live on
+2026-12-15 with no election open. The domain was dropped the same day and
+no longer resolves.
 
 ## 3. Coercion resistance, stated honestly
 
