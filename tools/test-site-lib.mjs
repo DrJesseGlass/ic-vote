@@ -879,6 +879,8 @@ await group("staged site (tools/stage-site.mjs)", async () => {
     const css = readFileSync(new URL("style.css", siteDir), "utf8");
     check("the inline <style> holds style.css", styles[0]?.[1], `\n${css}`);
     check("style.css is not in the staged tree", staged.includes("style.css"), false);
+    // noble's license asks for its notice in every copy, the served one too.
+    check("the third-party notice is served with the page", staged.includes("THIRD-PARTY-NOTICES.txt"), true);
     const linked = readFileSync(join(out, "app.js"));
     check("the pin on app.js is the sha384 of the linked file",
       /src="\.\/app\.js" integrity="sha384-([^"]+)"/.exec(html)?.[1],

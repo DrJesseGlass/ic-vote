@@ -50,7 +50,8 @@ allow = [
     "Unicode-3.0",
 ]
 confidence-threshold = 0.8
-# The poll canister is publish = false and carries no license field.
+# The poll canister is publish = false; its license is this repository's
+# (LICENSE), and the check skips it as private.
 private = { ignore = true }
 
 [bans]
