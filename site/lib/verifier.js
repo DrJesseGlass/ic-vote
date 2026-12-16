@@ -106,6 +106,25 @@ class Checks {
   }
 }
 
+/// What the page shows before any election is checked, given the poll
+/// canister's `elections` (list_elections): `{ select: id }`, the election
+/// to open at once (the one open, or the only one), or `{ verdict, summary }`
+/// when none stands out. Provenance is checked per election, against the
+/// release it pins, so until one is chosen nothing has been checked: YELLOW,
+/// never GREEN, and no ballot. With no election at all there is nothing to
+/// choose, and the summary says that instead of asking for a choice.
+export function firstView(elections) {
+  const open = elections.filter((e) => "Open" in e.phase);
+  if (open.length === 1) return { select: open[0].id };
+  if (elections.length === 1) return { select: elections[0].id };
+  const summary = elections.length === 0
+    ? "No elections yet. This page checks itself against the release an " +
+      "election pins, so there is nothing to check until one exists."
+    : "Pick an election. Provenance is verified per election, because the " +
+      "pinned release is part of the election, not of this page.";
+  return { verdict: { verdict: YELLOW, checks: [], warnings: [], ballot: "blocked" }, summary };
+}
+
 /// `input`:
 ///   pin               the election's Pin record (from get_manifest)
 ///   served            { sha256, commitHeader, repoHeader } or { error }

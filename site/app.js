@@ -11,7 +11,7 @@ import { Agent, Ed25519Identity } from "./lib/agent.js";
 import { toHex, fromHex } from "./lib/sha256.js";
 import * as prov from "./lib/provenance.js";
 import * as eh from "./lib/election-hash.js";
-import { computeVerdict, GREEN, YELLOW, RED } from "./lib/verifier.js";
+import { computeVerdict, firstView, GREEN, YELLOW, RED } from "./lib/verifier.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, children = []) => {
@@ -74,14 +74,9 @@ async function boot() {
   }
   renderElectionList();
 
-  const openOnes = state.elections.filter((e) => "Open" in e.phase);
-  if (openOnes.length === 1) await selectElection(openOnes[0].id);
-  else if (state.elections.length === 1) await selectElection(state.elections[0].id);
-  else {
-    renderVerdict({ verdict: YELLOW, checks: [], warnings: [], ballot: "blocked" },
-      "Pick an election. Provenance is verified per election, because the pinned " +
-      "release is part of the election, not of this page.");
-  }
+  const first = firstView(state.elections);
+  if (first.select !== undefined) await selectElection(first.select);
+  else renderVerdict(first.verdict, first.summary);
 }
 
 // A link, not a redirect: the voter sees where they are being sent, and a

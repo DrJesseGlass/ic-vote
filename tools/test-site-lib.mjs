@@ -38,7 +38,7 @@ import { Agent, Ed25519Identity, requestId } from "../site/lib/agent.js";
 import { certifiedData, parseCertificate, hashTree } from "../site/lib/certificate.js";
 import * as eh from "../site/lib/election-hash.js";
 import { HOME, config, configFromURL, hostFor, isLocal, movedTo, pageURL, servingHost, siteHostOf } from "../site/config.js";
-import { computeVerdict, GREEN, YELLOW, RED, BAD } from "../site/lib/verifier.js";
+import { computeVerdict, firstView, GREEN, YELLOW, RED, BAD } from "../site/lib/verifier.js";
 import { canisterState, localRootKey, siteHostState } from "../site/lib/provenance.js";
 import { Verifier } from "../site/lib/ic-git-core.js";
 
@@ -299,6 +299,20 @@ function witness(leaves, index) {
 }
 
 // --- the verdict ----------------------------------------------------------
+
+group("what the page shows first (verifier.js firstView)", () => {
+  const e = (id, phase) => ({ id, phase: { [phase]: null } });
+  const none = firstView([]);
+  check("no elections: nothing checked, so YELLOW, and no ballot", [none.verdict?.verdict, none.verdict?.ballot, none.verdict?.checks], [YELLOW, "blocked", []]);
+  check("...saying there are none, not asking for a choice", [none.summary.startsWith("No elections yet."), /pick/i.test(none.summary)], [true, false]);
+  const chosen = (list) => { const v = firstView(list); return [String(v.select), v.verdict ?? null]; };
+  check("one election, not open: opened at once", chosen([e(4n, "Draft")]), ["4", null]);
+  check("several, one of them open: that one", chosen([e(1n, "Closed"), e(2n, "Open"), e(3n, "Draft")]), ["2", null]);
+  for (const [what, list] of [["several, none open", [e(1n, "Closed"), e(2n, "Draft")]], ["several open", [e(1n, "Open"), e(2n, "Open")]]]) {
+    const v = firstView(list);
+    check(`${what}: a choice asked for, YELLOW and no ballot`, [String(v.select), v.verdict?.verdict, v.verdict?.ballot, v.summary.startsWith("Pick an election.")], ["undefined", YELLOW, "blocked", true]);
+  }
+});
 
 group("verdict rules", () => {
   // ic-git's two canisters and their governors, as config.js names them:
