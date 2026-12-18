@@ -4,14 +4,14 @@
 
 Report it privately, not in a public issue or pull request:
 
-    https://github.com/DrJesseGlass/ic-vote/security/advisories/new
+    https://github.com/attested-labs/ic-vote/security/advisories/new
 
 That form opens a draft advisory only the maintainer and you can see. Say
 what you found, how to reproduce it, and which piece it is in (below).
 Expect an acknowledgement within a week.
 
 A bug that is not a security problem is an ordinary issue:
-https://github.com/DrJesseGlass/ic-vote/issues/new/choose
+https://github.com/attested-labs/ic-vote/issues/new/choose
 
 ## What counts
 
@@ -51,7 +51,7 @@ from outside that list is in scope, in particular:
 - ic-git itself: its canister, its governor, its registry, and its
   verification core, which is vendored here byte for byte as
   `site/lib/ic-git-core.js`. Those go to ic-git
-  (https://github.com/DrJesseGlass/ic-git/security/advisories/new). A copy
+  (https://github.com/attested-labs/ic-git/security/advisories/new). A copy
   here that differs from what its header names is ours.
 - The registry is on Sepolia. Testnet reorganisations and testnet ether
   are not vulnerabilities.

@@ -1,7 +1,7 @@
 # ic-vote
 
 End-to-end verifiable voting on the Internet Computer, built as the first
-external consumer of [ic-git](https://github.com/DrJesseGlass/ic-git)'s
+external consumer of [ic-git](https://github.com/attested-labs/ic-git)'s
 provenance stack.
 
 **Status: V0 building.** The poll canister, the independent verifier, and the
@@ -135,7 +135,7 @@ served with the page.
 
 ## Reporting
 
-A bug: https://github.com/DrJesseGlass/ic-vote/issues/new/choose. A security
+A bug: https://github.com/attested-labs/ic-vote/issues/new/choose. A security
 problem: privately, through the form [SECURITY.md](SECURITY.md) names, never
 in a public issue.
 
