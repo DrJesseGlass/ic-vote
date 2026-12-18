@@ -49,7 +49,9 @@
 #      and /site/NAME/ is checked to be serving it, and on mainnet the
 #      page's own origin too (site/config.js HOME): at a site host, once
 #      the git canister has copied the commit there, which it does on a
-#      timer after the site serves it. When the repo requires
+#      timer after the site serves it, and there the staged
+#      Content-Security-Policy (site/_headers) must be the one served. When
+#      the repo requires
 #      votes, the deploy is held until a voter approves the commit; the
 #      script says which commit, reports each vote cast on it from
 #      /api/NAME/votes/COMMIT, and warns if none has arrived after five
@@ -151,7 +153,12 @@ echo "                  the push token must be bound to this key"
 [ -z "${IC_GIT_TOKEN:-}" ] || check_token "$IC_GIT_TOKEN"
 
 say "stage"
-tools/stage-ic-git.sh --poll-canister "$app" --git-canister "$git_id" --ic-git "$ic_git" --out "$out" >/dev/null
+# On a local replica the page talks to that replica, so the page's policy
+# (site/_headers, tools/stage-site.mjs) must name it; on mainnet it names
+# what config.js does and nothing more.
+stage_args=(--poll-canister "$app" --git-canister "$git_id" --ic-git "$ic_git" --out "$out")
+[ "$network" = local ] && stage_args+=(--local-api "http://127.0.0.1:$port")
+tools/stage-ic-git.sh "${stage_args[@]}" >/dev/null
 wasm_sha=$(shasum -a 256 "$out/app.wasm" | cut -d' ' -f1)
 src=$(cat "$out/SOURCE_COMMIT")
 echo "source          : ic-vote $src"
@@ -370,6 +377,19 @@ if [ "$network" = ic ]; then
   if [ "$at_home" = "$commit" ]; then
     echo "at home         : $home/  (commit $commit)"
     ballot="$home/"
+    # The policy staged in site/_headers, as the host serves it. A site host
+    # reads _headers; a custom domain is the git canister, which does not.
+    if [ -n "$home_host" ]; then
+      want_csp=$(sed -n 's/^  Content-Security-Policy: //p' "$out/site/_headers")
+      got_csp=$(curl -sS -A ic-vote-push -D - -o /dev/null "$home/" 2>/dev/null | sed -n 's/^content-security-policy: *//Ip' | tr -d '\r' || true)
+      if [ -n "$want_csp" ] && [ "$got_csp" = "$want_csp" ]; then
+        echo "                  with the staged Content-Security-Policy (site/_headers)"
+      else
+        echo "NO POLICY: $home/ answers with Content-Security-Policy '${got_csp:-none}', not the one staged in site/_headers." >&2
+        echo "  The page runs without it; its own check of the served bytes is unchanged. A site host serves" >&2
+        echo "  _headers since ic-git v0.3.28 (docs/TENANCY.md, \"Site hosts\")." >&2
+      fi
+    fi
     if [ -n "$home_host" ]; then
       says=$(curl -sS -f -A ic-vote-push "$home/.well-known/ic-git-site" 2>/dev/null \
         | node -e 'let d; try { d = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch { process.exit(0); }

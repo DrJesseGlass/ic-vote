@@ -51,7 +51,9 @@ and the sources and pinned toolchain that reproduce the wasm. Rendering
 writes the poll canister's id into `config.js`, links the page's modules
 into one `app.js`, inlines `style.css` into `index.html` as a `<style>`,
 and puts an `integrity` hash on the one file `index.html` still loads, so
-the page's hash covers every byte it runs. The script then
+the page's hash covers every byte it runs. It also writes `site/_headers`,
+the page's Content-Security-Policy, which its site host serves with every
+answer (below, "Its own origin"). The script then
 commits `dist/` on top of the repo's tip, pushes it signed, and watches
 `/api/NAME/deploys` until the install reports, and then until ic-git
 reports the install's record, `NAME#app`.
@@ -106,12 +108,29 @@ stores' review since 2026-12-15. What remains is the gateway, as at any IC addre
 ic-git's loader fetches the page at `/site/ic-vote/`, so what it runs is
 the notice.
 
+The host serves the page with a Content-Security-Policy, certified with
+the page like its bytes. Staging writes it to `site/_headers`, which a site
+host reads (ic-git docs/TENANCY.md, "Site hosts"): the one script by the
+hash `index.html` pins it with, the one inline style by the hash of its
+text, connections to the page's own origin, the IC's API and the
+registry's RPC endpoint, and nothing else. A script added to the page on
+the way to the browser is then not run, even one served from the page's
+own origin, which is what a proxy on the voter's machine that rewrites
+pages does (some antivirus and VPN products). It is a header and not a tag
+in the page so that it holds before any of the page is read. Whoever can
+rewrite the page can drop the header as well, so this narrows what gets
+through and proves nothing: the page's check of its own served bytes is
+what says the page was changed. A `_headers` out of form makes the host
+refuse the commit and keep serving the one before it; staging writes the
+file and reads it back by the host's rules. The git canister's `/site/`
+ignores the file.
+
 The host was turned on with `set_site_host("ic-vote", true)` on ic-git,
 beside the site's domains in the console, which names the canister.
 Turning it off deletes the canister, and the origin with it. After a push,
 `tools/push-ic-git.sh` waits for the git canister to copy the commit to the
 host, and checks that the host's `/.well-known/ic-git-site` names this repo
-and the git canister.
+and the git canister, and that the host answers with the staged policy.
 
 Moving `HOME` changes the origin, and keys kept in browsers do not follow,
 so it is done only while no election is open. `HOME` can also be a custom
@@ -122,7 +141,8 @@ the same day (ROADMAP.md, item 5).
 
 To rehearse on this machine, `tools/site-host-local.sh --keep` builds
 ic-git from a checkout beside this one, runs it on a throwaway replica,
-pushes, turns on the site host, checks what the page needs there, and
+pushes, turns on the site host, checks what the page needs there, the
+policy included, pushes a `_headers` out of form to see it refused, and
 prints the page's address at the host to open in a browser.
 
 ## License

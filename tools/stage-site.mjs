@@ -3,8 +3,9 @@
 //
 //   node tools/stage-site.mjs --src site --out dist/site --poll-canister ID
 //                             [--git-canister ID] [--ic-git ID]
+//                             [--local-api ORIGIN]
 //
-// Three things distinguish the served bundle from the source tree, and all
+// Four things distinguish the served bundle from the source tree, and all
 // are done here rather than by hand so that they cannot be done halfway:
 //
 // 1. config.js names the poll canister. It is `null` in the source on
@@ -43,21 +44,43 @@
 //    verifier that pins inline style text by its hash (the ic-git
 //    extension does, as for the console's) can pin this one.
 //
+// 4. _headers gives every answer a Content-Security-Policy. A site host
+//    reads the file at the bundle's root and serves the headers it lists,
+//    certified with the answer (ic-git crates/serve/src/headers.rs; docs/
+//    TENANCY.md, "Site hosts"). The policy names the one script by the hash
+//    index.html pins it with, the one inline <style> by the hash of its
+//    text, and the hosts the page talks to, and allows nothing else: a
+//    script a gateway, a proxy or an extension adds to the page is not run,
+//    whether inline or fetched from the page's own origin, and a script
+//    that did run could send what it read nowhere but those hosts. A header
+//    and not a <meta> in the page: a header binds the document before any
+//    of it is parsed, a <meta> only what comes after it. What it does not
+//    do: whoever can rewrite the page in transit can drop the header too,
+//    so the page's own check of its served bytes (lib/provenance.js,
+//    servedBundle) stays the one that catches that. The git canister's
+//    /site/ ignores _headers, as every site there shares one origin and
+//    runs sandboxed; the page there only says where it lives. A page served
+//    from site/ by a local asset canister has no _headers and no policy.
+//    --local-api adds one origin to the hosts, for a rehearsal on a local
+//    replica (tools/site-host-local.sh), whose page talks to that replica.
+//
 // After writing, the page is scanned again from the bytes on disk with the
-// same rule the canister applies, so a stage that would be refused at serve
-// time fails here instead. Zero dependencies.
+// same rule the canister applies, and _headers is read the way the site host
+// reads it, so a stage that would be refused at serve time fails here
+// instead. Zero dependencies.
 
 import { cpSync, readFileSync, writeFileSync, rmSync, existsSync, readdirSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { join, posix } from "node:path";
+import { join, posix, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 function fail(msg) {
   console.error(`stage-site: ${msg}`);
   process.exit(1);
 }
 
-const args = { src: "site", out: "dist/site", poll: "", git: "", icGit: "" };
+const args = { src: "site", out: "dist/site", poll: "", git: "", icGit: "", localApi: "" };
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i++) {
   const next = () => argv[++i] ?? fail(`${argv[i - 1]} needs a value`);
@@ -67,6 +90,7 @@ for (let i = 0; i < argv.length; i++) {
     case "--poll-canister": args.poll = next(); break;
     case "--git-canister": args.git = next(); break;
     case "--ic-git": args.icGit = next(); break;
+    case "--local-api": args.localApi = next(); break;
     default: fail(`unknown arg: ${argv[i]}`);
   }
 }
@@ -77,6 +101,12 @@ const principal = /^[a-z0-9]+(-[a-z0-9]+)+$/;
 if (!principal.test(args.poll)) fail(`not a principal: ${args.poll}`);
 if (args.git && !principal.test(args.git)) fail(`not a principal: ${args.git}`);
 if (args.icGit && !principal.test(args.icGit)) fail(`not a principal: ${args.icGit}`);
+// An origin on this machine, and nothing else: the flag exists for a local
+// replica, and must not be a way to let a deployed page talk to a host
+// config.js does not name.
+if (args.localApi && !/^http:\/\/(127\.0\.0\.1|localhost):\d{1,5}$/.test(args.localApi)) {
+  fail(`--local-api is an origin on this machine, http://127.0.0.1:PORT; got ${args.localApi}`);
+}
 
 rmSync(args.out, { recursive: true, force: true });
 cpSync(args.src, args.out, { recursive: true });
@@ -95,6 +125,21 @@ setField("pollCanisterId: null", /^(\s*pollCanisterId:\s*)null,/m, args.poll);
 if (args.git) setField("siteCanisterId", /^(\s*siteCanisterId:\s*)"[^"]*",/m, args.git);
 if (args.icGit) setField("icGitCanisterId", /^(\s*icGitCanisterId:\s*)"[^"]*",/m, args.icGit);
 writeFileSync(cfgPath, cfg);
+// The hosts the page talks to, for the policy in section 5, read from the
+// config just written, before it is linked into app.js and removed: the IC's
+// API as the page at HOME resolves it, and each registry's RPC endpoint.
+// Origins, as written there: a connect-src source with a path would allow
+// less than the origin, and the page's requests are built on these.
+const connect = await (async () => {
+  const m = await import(pathToFileURL(resolve(cfgPath)).href);
+  const urls = [m.hostFor(m.HOME), ...Object.values(m.config.registries).map((r) => r.rpc)];
+  return [...new Set(urls.map((u) => {
+    const origin = new URL(u).origin;
+    if (!origin.startsWith("https://")) fail(`config.js names ${u}; the page's policy allows only https hosts`);
+    return origin;
+  }))];
+})();
+if (args.localApi) connect.push(args.localApi);
 
 // --- 2. link the module graph into one app.js ---------------------------------
 //
@@ -298,7 +343,43 @@ writeFileSync(indexPath, html);
 // one nothing loads and nothing pins.
 for (const file of inlined) rmSync(file);
 
-// --- 4. Re-scan from disk, the way the canister will ------------------------------
+// --- 4. _headers: the page's Content-Security-Policy ------------------------------
+
+// The inline <style>'s text, exactly as the browser hashes it: everything
+// between the tags, from the file as written.
+const styleText = /<style>([\s\S]*?)<\/style>/.exec(readFileSync(indexPath, "utf8"))?.[1];
+if (styleText === undefined) fail("the staged index.html has no inline <style> to name in the policy");
+const scriptPin = /<script\b[^>]*\ssrc="\.\/app\.js"[^>]*\sintegrity="(sha384-[^"]+)"/.exec(html)?.[1];
+if (!scriptPin || scriptPin !== sri(appPath)) fail(`index.html does not pin ./${ENTRY} by its sha384`);
+if (pinned !== 1) fail(`index.html pins ${pinned} files; the policy names one script, ./${ENTRY}`);
+// default-src 'none' first, so that anything not listed after it is refused:
+// images, fonts, media, frames, workers, objects, and a favicon, which the
+// page does not have. script-src is the hash alone, with no 'self': a script
+// added in transit is often served from the page's own origin. A browser
+// allows a fetched script by hash only when its tag carries a matching
+// integrity attribute, which is the one index.html has. connect-src 'self'
+// is the page's re-read of its own index.html. The last three are not
+// covered by default-src: no <base> to redirect ./app.js, no form posted
+// anywhere (the ballot is cast by the script), and no other page framing
+// this one over a voter's click.
+const csp = [
+  "default-src 'none'",
+  `script-src '${scriptPin}'`,
+  `style-src 'sha256-${createHash("sha256").update(styleText).digest("base64")}'`,
+  `connect-src 'self' ${connect.join(" ")}`,
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'none'",
+].join("; ");
+const headersPath = join(args.out, "_headers");
+if (existsSync(headersPath)) fail("site/ already has a _headers; staging writes it");
+writeFileSync(headersPath, `# Written by tools/stage-site.mjs with the page: the policy names the hash of
+# app.js and of the page's inline style, so it changes whenever they do.
+/*
+  Content-Security-Policy: ${csp}
+`);
+
+// --- 5. Re-scan from disk, the way the canister will ------------------------------
 
 // The canister skips the body of a <style>: it is text, not markup, so a
 // `<link` in a CSS comment is not a tag. Skip it here too.
@@ -319,6 +400,17 @@ if (/&/.test(served.match(/<(link|script)\b[^>]*>/g)?.join("") ?? "")) {
   // not decode character references and the browser does.
   problems.push("a <link> or <script> tag contains `&`");
 }
+// _headers, by the site host's rules (ic-git crates/serve/src/headers.rs,
+// parse): a file out of form is refused whole and the commit not served, the
+// host keeping the one before it. Stricter here in one way: this file is one
+// rule, for every path, with the one header.
+{
+  const lines = readFileSync(headersPath, "utf8").split("\n").filter((l) => l.trim() && !l.trim().startsWith("#"));
+  const value = /^\s+Content-Security-Policy:\s*(.*)$/.exec(lines[1] ?? "")?.[1];
+  if (lines.length !== 2 || lines[0] !== "/*" || value === undefined) problems.push("_headers: not the one rule `/*` with a Content-Security-Policy");
+  else if (value.length < 1 || value.length > 4096 || !/^[\x20-\x7e\t]+$/.test(value)) problems.push("_headers: the policy is not 1 to 4096 printable ASCII characters");
+  else if (value !== csp) problems.push("_headers: the policy on disk is not the one computed");
+}
 if (problems.length) fail("the staged page would be refused by ic-git:\n  " + problems.join("\n  "));
 
-console.log(`staged ${args.out}: pollCanisterId=${args.poll}${args.git ? ` siteCanisterId=${args.git}` : ""}${args.icGit ? ` icGitCanisterId=${args.icGit}` : ""}, ${order.length} modules linked into ${ENTRY}, stylesheet inlined, ${pinned} subresource${pinned === 1 ? "" : "s"} pinned`);
+console.log(`staged ${args.out}: pollCanisterId=${args.poll}${args.git ? ` siteCanisterId=${args.git}` : ""}${args.icGit ? ` icGitCanisterId=${args.icGit}` : ""}, ${order.length} modules linked into ${ENTRY}, stylesheet inlined, ${pinned} subresource${pinned === 1 ? "" : "s"} pinned, policy in _headers allowing ${connect.join(" ")}`);

@@ -2,7 +2,7 @@
 # Stage ic-vote as the repo that gets pushed to ic-git.
 #
 #   tools/stage-ic-git.sh --poll-canister ID [--git-canister ID] [--ic-git ID]
-#                         [--out DIR]
+#                         [--local-api ORIGIN] [--out DIR]
 #
 # ic-vote is deployed by pushing to ic-git, not by hand (README, "Why this is
 # a separate repo"), and its two canisters ride two different ic-git
@@ -14,7 +14,11 @@
 #   DIR/app.wasm            the poll canister, built --locked from this tree
 #   DIR/site/               the page, rendered for this deployment
 #                           (tools/stage-site.mjs: canister id in, modules
-#                           linked into one app.js, SRI on)
+#                           linked into one app.js, SRI on, and its
+#                           Content-Security-Policy in site/_headers, which
+#                           a site host serves with every answer;
+#                           --local-api adds a local replica to the hosts
+#                           the policy lets the page talk to)
 #   DIR/Cargo.toml, Cargo.lock, rust-toolchain.toml, canisters/poll/
 #                           what reproduces app.wasm, so the repo browser
 #                           shows the source of what was installed
@@ -32,18 +36,20 @@ out=dist
 poll=""
 git_id=""
 ic_git=""
+local_api=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --poll-canister) poll=$2; shift 2 ;;
     --git-canister)  git_id=$2; shift 2 ;;
     --ic-git)        ic_git=$2; shift 2 ;;
+    --local-api)     local_api=$2; shift 2 ;;
     --out)           out=$2; shift 2 ;;
     -h|--help)       awk 'NR > 1 && !/^#/ { exit } NR > 1' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
 if [ -z "$poll" ]; then
-  echo "usage: tools/stage-ic-git.sh --poll-canister ID [--git-canister ID] [--ic-git ID] [--out DIR]" >&2
+  echo "usage: tools/stage-ic-git.sh --poll-canister ID [--git-canister ID] [--ic-git ID] [--local-api ORIGIN] [--out DIR]" >&2
   exit 2
 fi
 
@@ -64,6 +70,7 @@ cp -R canisters/poll/src "$out/canisters/poll/src"
 site_args=(--src site --out "$out/site" --poll-canister "$poll")
 [ -n "$git_id" ] && site_args+=(--git-canister "$git_id")
 [ -n "$ic_git" ] && site_args+=(--ic-git "$ic_git")
+[ -n "$local_api" ] && site_args+=(--local-api "$local_api")
 node tools/stage-site.mjs "${site_args[@]}"
 
 wasm_sha=$(shasum -a 256 "$out/app.wasm" | cut -d' ' -f1)
@@ -96,7 +103,9 @@ below.
   it covers every module the page runs (a script tag's hash does not reach
   the modules that script imports). The linked \`config.js\` names the poll
   canister (\`$poll\`). ic-git requires the hashes before it will serve the
-  page.
+  page. \`site/_headers\` is the page's Content-Security-Policy, which its
+  site host serves with every answer: the one script and the one style by
+  their hashes, and the hosts the page talks to.
 - \`Cargo.toml\`, \`Cargo.lock\`, \`rust-toolchain.toml\`, \`canisters/poll/\`:
   the source of \`app.wasm\`.
 - \`LICENSE\`: Apache-2.0, for ic-vote. \`site/THIRD-PARTY-NOTICES.txt\` is

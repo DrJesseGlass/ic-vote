@@ -900,6 +900,57 @@ await group("staged site (tools/stage-site.mjs)", async () => {
       /src="\.\/app\.js" integrity="sha384-([^"]+)"/.exec(html)?.[1],
       createHash("sha384").update(linked).digest("base64"));
 
+    // The page's Content-Security-Policy, which its site host serves from
+    // _headers: one rule for every path, the one script by the hash the
+    // page pins it with and the one style by the hash of its text, and the
+    // hosts config.js names. No 'self' for scripts: a script added to the
+    // page in transit is often served from the page's own origin.
+    const stage = (dir, ...more) => {
+      try {
+        execFileSync(process.execPath, [
+          fileURLToPath(new URL("./stage-site.mjs", import.meta.url)),
+          "--src", fileURLToPath(siteDir), "--out", dir, "--poll-canister", "aaaaa-aa", ...more,
+        ], { stdio: "pipe" });
+        return "";
+      } catch (e) {
+        return String(e.stderr ?? e.message);
+      }
+    };
+    const policyOf = (dir) => {
+      const lines = readFileSync(join(dir, "_headers"), "utf8").split("\n").filter((l) => l && !l.startsWith("#"));
+      return { rule: lines[0], rest: lines.length - 2, policy: /^  Content-Security-Policy: (.*)$/.exec(lines[1] ?? "")?.[1] ?? "" };
+    };
+    const directives = (policy) => Object.fromEntries(policy.split("; ").map((d) => [d.split(" ")[0], d.split(" ").slice(1)]));
+    const served = policyOf(out);
+    check("_headers is one rule, for every path, with the one header", [served.rule, served.rest, served.policy !== ""], ["/*", 0, true]);
+    check("the policy is what a site host accepts: printable ASCII, within its length",
+      /^[\x20-\x7e]{1,4096}$/.test(served.policy), true);
+    const d = directives(served.policy);
+    const rpcs = Object.values(config.registries).map((r) => new URL(r.rpc).origin);
+    check("the policy's directives", Object.keys(d),
+      ["default-src", "script-src", "style-src", "connect-src", "base-uri", "form-action", "frame-ancestors"]);
+    check("everything not named is refused", [d["default-src"], d["base-uri"], d["form-action"], d["frame-ancestors"]],
+      [["'none'"], ["'none'"], ["'none'"], ["'none'"]]);
+    check("the one script, by the hash index.html pins it with, and no other source",
+      d["script-src"], [`'sha384-${createHash("sha384").update(linked).digest("base64")}'`]);
+    check("the one inline style, by the hash of its text",
+      d["style-src"], [`'sha256-${createHash("sha256").update(styles[0]?.[1] ?? "").digest("base64")}'`]);
+    check("the page talks to itself, the IC's API and the registry's RPC, and nowhere else",
+      d["connect-src"], ["'self'", hostFor(HOME), ...rpcs]);
+    check("no source in the policy is a wildcard or unsafe-*", /\*|unsafe/.test(served.policy), false);
+    const local = mkdtempSync(join(tmpdir(), "ic-vote-stage-local-"));
+    try {
+      check("--local-api stages", stage(local, "--local-api", "http://127.0.0.1:4951"), "");
+      check("  ...and adds that replica to the hosts, and changes nothing else",
+        policyOf(local).policy, served.policy.replace("; base-uri", " http://127.0.0.1:4951; base-uri"));
+      for (const origin of ["https://example.com", "http://127.0.0.1:4951/x", "http://127.0.0.1:4951 https://example.com", "*"]) {
+        check(`--local-api ${origin} is refused: not an origin on this machine`,
+          /--local-api is an origin on this machine/.test(stage(local, "--local-api", origin)), true);
+      }
+    } finally {
+      rmSync(local, { recursive: true, force: true });
+    }
+
     // Evaluate the linked file with the browser surface stubbed out, and
     // capture its module registry. `absorb` accepts any property, call or
     // assignment; it is not a thenable, so awaiting it does not hang.
