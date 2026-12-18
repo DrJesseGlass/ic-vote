@@ -249,6 +249,21 @@ it should run the build recorded as `ic-git#site-host`. The election pins
 no hash for the host: the git canister installs there only the module it
 carries, and that canister's module is pinned (2.5).
 
+The host serves the page under a Content-Security-Policy, from the
+`_headers` file staged with it (tools/stage-site.mjs) and certified with
+the answer: the one script by the hash the page pins it with, the one
+inline style by its hash, connections to the page's origin, the IC's API
+and the registry's RPC endpoint, nothing else, and no framing by another
+page. A script added to the honest page in transit is then not run, and
+one that ran could send the key only to those hosts. This is for the
+party that adds to the page and leaves the rest: a proxy on the voter's
+own machine that rewrites pages (2.2), which injects from the page's own
+origin. Whoever rewrites the page can drop the header too, and the gateway
+(T5) checks the certificate, not the voter's browser; so it is not a
+check, and the verdict does not count it. What reports a changed page is
+still the page's own read of its served bytes against the pin, once an
+election has one, and before that nothing does.
+
 *Residual:* T5. The origin is a name under `icp0.io`, and whoever answers
 for it -- its gateways, its DNS -- can serve other bytes there. Those bytes
 have the origin, and with it every key voters kept under it, and can claim

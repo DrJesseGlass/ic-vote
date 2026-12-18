@@ -20,12 +20,19 @@
 #      the pushed commit to it;
 #   4. check, with curl, what the page needs there: the page and its script
 #      at the host's root, byte for byte the staged ones, bound to the commit
-#      by ic-git's headers, with no sandbox; /.well-known/ic-git-site naming
-#      the repo, the commit and the git canister; the git canister the host's
-#      only controller; and /site/ic-vote/ on the git canister still
-#      sandboxed; then, with the page's own code, the check it makes of the
-#      host on each load (provenance.js, siteHostState);
-#   5. create an election pinned to what was pushed, with a roll of one
+#      by ic-git's headers, with no sandbox but with the page's own
+#      Content-Security-Policy, the one staged in site/_headers
+#      (tools/stage-site.mjs), on every answer; /.well-known/ic-git-site
+#      naming the repo, the commit and the git canister; the git canister
+#      the host's only controller; and /site/ic-vote/ on the git canister
+#      still sandboxed, with no policy of the site's; then, with the page's
+#      own code, the check it makes of the host on each load (provenance.js,
+#      siteHostState);
+#   5. push a commit whose _headers is out of form, and check the host
+#      refuses it whole, says why, and goes on serving the commit before it
+#      with its policy; then push the staged _headers back, and check the
+#      host takes that commit and drops the error;
+#   6. create an election pinned to what is then served, with a roll of one
 #      throwaway voter, so the page at the host has a verdict to compute.
 #
 # What it cannot rehearse: ic-git's extensions read mainnet's canisters
@@ -37,8 +44,10 @@
 # it runs there, keeps its key across loads, reads each canister's certified
 # state, finds the canister that served it to be this repo's site host, and
 # re-reads its own bytes from the host ("Served bundle matches the election's
-# pin"). Open the URL it prints (in a browser, with --keep) to see
-# that.
+# pin"), all under the policy the host serves it with, which here also names
+# this replica (stage-site.mjs, --local-api). Open the URL it prints (in a
+# browser, with --keep) to see that; the browser's console says what the
+# policy refused, which for the page as staged is nothing.
 #
 # Each check prints PASS or FAIL, and the script exits non-zero if any failed.
 # The identity it uses, icvote-localtest-owner, is plaintext and local-only:
@@ -166,14 +175,22 @@ hdr() { sed -n "s/^$1: *//Ip" "$work/h" | tr -d '\r' | head -1; }
 same_as() { cmp -s "$work/b" "$1" && echo same || echo differs; }
 expect "the page at the host's root, the staged bytes" "$(fetched "$home/") $(same_as "$site/index.html")" '^200 [0-9]+ same$'
 expect "  ...bound to the commit and the repo" "$(hdr x-ic-git-commit) $(hdr x-ic-git-repo)" "^$commit $repo\$"
-expect "  ...with no sandbox: the origin is the page's" "[$(hdr content-security-policy)]" '^\[\]$'
+# The policy staged with the page, and nothing ic-git adds: no sandbox, so
+# the origin is the page's. Compared as text, not as a pattern.
+policy=$(sed -n 's/^  Content-Security-Policy: //p' "$site/_headers")
+has_policy() { [ -n "$policy" ] && [ "$(hdr content-security-policy)" = "$policy" ] && echo "the staged policy" || echo "[$(hdr content-security-policy)]"; }
+expect "  ...with the page's own policy, and no sandbox: the origin is the page's" "$(has_policy)" '^the staged policy$'
+expect "  ...which names the one script by the hash the page pins it with" \
+  "$(grep -c -F "script-src '$(sed -n 's/.*src="\.\/app\.js" integrity="\([^"]*\)".*/\1/p' "$site/index.html")';" "$site/_headers")" '^1$'
+expect "  ...and this replica among the hosts the page talks to" "$policy" "connect-src 'self' [^;]* http://127\.0\.0\.1:$port;"
 expect "./index.html, which the page re-reads to check itself" "$(fetched "$home/index.html") $(same_as "$site/index.html") $(hdr x-ic-git-commit)" "^200 [0-9]+ same $commit\$"
 expect "./app.js, the one script, as staged" "$(fetched "$home/app.js") $(same_as "$site/app.js")" '^200 [0-9]+ same$'
+expect "_headers itself is not served" "$(fetched "$home/_headers")" '^404 '
 expect "/.well-known/ic-git-site names the repo, the commit and the git canister" \
   "$(curl -s "$home/.well-known/ic-git-site" | node -e 'const d = JSON.parse(require("fs").readFileSync(0, "utf8")); process.stdout.write([d.repo, d.commit, d.git_canister].join(" "))')" \
   "^$repo $commit $G\$"
 expect "/site/$repo/ on the git canister: the same page" "$(fetched "http://$G.localhost:$port/site/$repo/") $(same_as "$site/index.html")" '^200 [0-9]+ same$'
-expect "  ...sandboxed, the host every site shares" "$(hdr content-security-policy)" '^sandbox '
+expect "  ...sandboxed, the host every site shares, where _headers is not read" "$(hdr content-security-policy)" '^sandbox '
 # The page's own check of the host, with the page's own code: which canister
 # the address names, and whether that is a site host of this git canister.
 # Against another git canister the same host is refused.
@@ -189,6 +206,38 @@ console.log([id, r.siteHost, r.repo, r.commit, r.stale, "other", other.siteHost]
 EOF
 expect "the page's own check finds it this repo's site host, at this commit, and no other git canister's" \
   "$(node "$work/host.mjs" "file://$HERE/site" "$home/" "http://127.0.0.1:$port" "$G" 2>&1)" "^$SH true $repo $commit false other false\$"
+
+say "a _headers out of form"
+# What a typo in _headers would do at the real host: the commit is refused
+# whole, and the host keeps the one before it. Pushed as push-ic-git.sh
+# pushes, signed, with the same token.
+push_tip() {
+  git -C "$work/dist" add -A
+  git -C "$work/dist" -c user.name=ic-vote -c user.email=ic-vote@ic-git.invalid commit -q -m "$1"
+  IC_GIT_TOKEN=$token GIT_TERMINAL_PROMPT=0 git -C "$work/dist" \
+    -c credential.helper= \
+    -c credential.helper='!f() { cat >/dev/null; [ "$1" = get ] || exit 0; printf "username=ic\npassword=%s\n" "$IC_GIT_TOKEN"; }; f' \
+    -c gpg.format=ssh -c user.signingkey="$work/key.pub" \
+    push -q --signed "http://$G.raw.localhost:$port/$repo.git" main 2>&1 || echo "(push failed)"
+  git -C "$work/dist" rev-parse HEAD
+}
+host_error() { ic get_site_host "(\"$repo\")" --query | tr '\n' ' ' | sed -n 's/.*error = opt "\([^"]*\)".*/\1/p'; }
+cp "$site/_headers" "$work/_headers.staged"
+printf '/*\n  Content-Type: text/plain\n' >"$site/_headers"
+bad=$(push_tip "a _headers naming a header a site does not set")
+expect "pushed" "$bad" '^[0-9a-f]{40}$'
+for _ in $(seq 120); do [ -n "$(host_error)" ] && break; sleep 1; done
+expect "the host refuses the commit, and says which line" "$(host_error)" '_headers line 2: Content-Type is not a header a site sets here'
+expect "  ...and still serves the commit before it" "$(host_commit) $(fetched "$home/") $(hdr x-ic-git-commit)" "^$commit 200 [0-9]+ $commit\$"
+expect "  ...with its policy" "$(has_policy)" '^the staged policy$'
+cp "$work/_headers.staged" "$site/_headers"
+commit=$(push_tip "the staged _headers again")
+for _ in $(seq 120); do [ "$(host_commit)" = "$commit" ] && break; sleep 1; done
+expect "the staged _headers back: the host takes that commit" "$(host_commit) $(fetched "$home/") $(same_as "$site/index.html") $(hdr x-ic-git-commit)" "^$commit 200 [0-9]+ same $commit\$"
+expect "  ...with the policy, and no error left" "$(has_policy) [$(host_error)]" '^the staged policy \[\]$'
+deployed() { ic get_deploy_status "(\"$repo\")" --query | tr '\n' ' ' | grep -qE "ok = true;.* commit = \"$commit\""; }
+for _ in $(seq 120); do deployed && break; sleep 1; done
+expect "  ...and the commit is deployed" "$(ic get_deploy_status "(\"$repo\")" --query | tr '\n' ' ')" "ok = true;.* commit = \"$commit\""
 
 say "an election pinned to what was pushed"
 # The pin is the push's own values, so that the page's served-bytes check has
