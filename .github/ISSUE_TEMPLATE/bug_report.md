@@ -7,7 +7,7 @@ assignees: ''
 ---
 
 <!-- If this is a security problem, stop: report it privately at
-     https://github.com/DrJesseGlass/ic-vote/security/advisories/new -->
+     https://github.com/attested-labs/ic-vote/security/advisories/new -->
 
 ## Where
 
